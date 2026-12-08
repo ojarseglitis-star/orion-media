@@ -1,0 +1,35 @@
+{
+  "title": "Can Your Home Store Energy Using Gravity?",
+  "description": "A simple physics example shows why pumped-water energy storage needs height and volume. The 27 Wh example is an ideal upper bound, not a practical system yield. Source: https://www.energy.gov/cmei/water/pumped-storage-hydropower",
+  "sources": [
+    "https://www.energy.gov/cmei/water/pumped-storage-hydropower"
+  ],
+  "status": "draft",
+  "scenes": [
+    {
+      "seconds": 5,
+      "voice": "Could you store sunlight using nothing but water and gravity?",
+      "visual": "Original animation: sun, solar panels, two water tanks."
+    },
+    {
+      "seconds": 9,
+      "voice": "When solar panels produce extra electricity, a pump can move water into a higher reservoir.",
+      "visual": "Arrow shows water moving uphill; label CHARGE."
+    },
+    {
+      "seconds": 8,
+      "voice": "Later, water flows downhill through a turbine, converting stored gravitational energy back into electricity.",
+      "visual": "Arrow reverses through turbine; label DISCHARGE."
+    },
+    {
+      "seconds": 12,
+      "voice": "But here is the catch. One thousand liters lifted ten meters stores only about twenty-seven watt-hours, before losses.",
+      "visual": "Original diagram: 1,000 L, 10 m; E = mgh = 98,100 J = 27.25 Wh."
+    },
+    {
+      "seconds": 9,
+      "voice": "That is why real pumped storage needs large volumes of water or much greater height. Gravity works, but scale matters.",
+      "visual": "Compare small tank with large hillside reservoirs; ORION end card."
+    }
+  ]
+}
