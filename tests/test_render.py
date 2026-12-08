@@ -150,6 +150,30 @@ class NarrationTest(unittest.TestCase):
             with self.assertRaises(render.RenderError):
                 render.inspect_narration(p, 3)
 
+    def test_truncated_wav_rejected(self):
+        # Codex review PR #4: header declares more frames than the file holds.
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / 'n.wav'
+            write_tone(p, 3, rate=8000)
+            p.write_bytes(p.read_bytes()[:44 + 8000 * 2])
+            with self.assertRaises(render.RenderError) as ctx:
+                render.inspect_narration(p, 43)
+            self.assertIn('truncated', str(ctx.exception))
+
+    def test_any_overrun_rejected(self):
+        # Codex review PR #4: even 0.25 s over the video would be cut by atrim.
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / 'n.wav'
+            write_tone(p, 3.25, rate=8000)
+            with self.assertRaises(render.RenderError):
+                render.inspect_narration(p, 3)
+
+    def test_exact_length_accepted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / 'n.wav'
+            write_tone(p, 3, rate=8000)
+            self.assertEqual(render.inspect_narration(p, 3)['duration_seconds'], 3)
+
     def test_8bit_wav_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / 'n.wav'
@@ -273,11 +297,26 @@ class EndToEndTest(unittest.TestCase):
 
     def test_ffmpeg_failure_leaves_no_partial(self):
         with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / 'out'
             with mock.patch('render.ffmpeg_command', return_value=[shutil.which('ffmpeg'), '-invalid-flag']):
                 with self.assertRaises(render.RenderError):
-                    render.render(load_pilot(), tmp)
-            self.assertFalse((Path(tmp) / 'video.mp4').exists())
-            self.assertFalse((Path(tmp) / 'video.partial.mp4').exists())
+                    render.render(load_pilot(), out)
+            self.assertFalse(out.exists())
+            self.assertEqual(list(Path(tmp).iterdir()), [])  # staging folder cleaned up
+
+    def test_failed_rerender_keeps_previous_package_intact(self):
+        # Codex review PR #4: a failed render must not mix new captions with an old video.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / 'out'
+            render.render(load_pilot(), out)
+            before = {p.name: p.read_bytes() for p in out.iterdir()}
+            changed = load_pilot()
+            changed['scenes'][0]['voice'] = 'A different first line.'
+            with mock.patch('render.validate_probe', side_effect=render.RenderError('simulated')):
+                with self.assertRaises(render.RenderError):
+                    render.render(changed, out)
+            self.assertEqual({p.name: p.read_bytes() for p in out.iterdir()}, before)
+            self.assertEqual(sorted(p.name for p in Path(tmp).iterdir()), ['out'])
 
     def test_cli_exit_codes(self):
         with tempfile.TemporaryDirectory() as tmp:

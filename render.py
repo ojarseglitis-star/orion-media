@@ -24,7 +24,6 @@ from orion_font import DESCENDERS, DESCENT, GLYPH_H, GLYPHS, advance, normalise_
 RENDERER_VERSION = '0.1.0'
 WIDTH, HEIGHT, FPS = 1080, 1920, 30
 DURATION_TOLERANCE = 0.1          # seconds, for output validation
-NARRATION_OVERRUN_LIMIT = 0.5     # seconds a WAV may exceed the video before we refuse
 FFMPEG_TIMEOUT = 900
 
 BG = (11, 17, 32)
@@ -348,14 +347,24 @@ def inspect_narration(path, video_seconds):
         with wave.open(str(path), 'rb') as w:
             channels, width, rate, frames = w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getnframes()
             comp = w.getcomptype()
+            # Header frame counts can lie (truncated copy); read the data and count it.
+            read = 0
+            while True:
+                chunk = w.readframes(65536)
+                if not chunk:
+                    break
+                read += len(chunk)
     except (wave.Error, EOFError) as exc:
         raise RenderError(f'Narration must be an uncompressed PCM WAV: {exc}') from exc
     if comp != 'NONE' or width not in (2, 3, 4) or channels not in (1, 2) or not 8000 <= rate <= 192000:
         raise RenderError('Narration must be 16/24/32-bit PCM, mono or stereo, 8–192 kHz')
     if frames == 0:
         raise RenderError('Narration WAV is empty')
+    if read != frames * width * channels:
+        raise RenderError(f'Narration WAV is truncated or corrupt: header declares {frames} frames, '
+                          f'file contains {read // (width * channels)}')
     seconds = frames / rate
-    if seconds > video_seconds + NARRATION_OVERRUN_LIMIT:
+    if frames > video_seconds * rate:
         raise RenderError(f'Narration is {seconds:.2f}s but the video is {video_seconds}s; '
                           'shorten the narration or the scenes rather than cutting speech')
     return {'file_name': path.name, 'sha256': sha256(path), 'duration_seconds': round(seconds, 3),
@@ -441,21 +450,34 @@ def render(data, out_dir, ffmpeg=None, ffprobe=None, narration=None, narration_l
         narration_info['license'] = narration_license.strip()
     ffmpeg_version = check_encoders(ffmpeg_bin, bool(narration))
 
-    out_dir = Path(out_dir)
-    engine.build(data, out_dir)
-    final = out_dir / 'video.mp4'
-    partial = out_dir / 'video.partial.mp4'
+    out_dir = Path(out_dir).resolve()
     silent = narration is None
+    out_dir.parent.mkdir(parents=True, exist_ok=True)
+    # Build the whole package in a staging folder; the existing output is only
+    # replaced after rendering and validation succeed, so it is never left mixed.
+    staging = Path(tempfile.mkdtemp(prefix='.orion-staging-', dir=out_dir.parent))
     try:
-        with tempfile.TemporaryDirectory(prefix='orion-render-') as tmp:
+        engine.build(data, staging)
+        video = staging / 'video.mp4'
+        with tempfile.TemporaryDirectory(prefix='orion-frames-') as tmp:
             stills = render_frames(data, tmp, silent)
-            _run(ffmpeg_command(ffmpeg_bin, stills, total, partial, narration))
-        duration = validate_probe(probe(ffprobe_bin, partial), total, not silent)
-        os.replace(partial, final)
+            _run(ffmpeg_command(ffmpeg_bin, stills, total, video, narration))
+        duration = validate_probe(probe(ffprobe_bin, video), total, not silent)
+        manifest = build_manifest(data, scenes, video, duration, silent, narration_info, ffmpeg_version)
+        (staging / 'render.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
+        out_dir.mkdir(exist_ok=True)
+        for name in PACKAGE_FILES:
+            os.replace(staging / name, out_dir / name)
     finally:
-        if partial.exists():
-            partial.unlink()
+        shutil.rmtree(staging, ignore_errors=True)
+    return manifest
 
+
+PACKAGE_FILES = ('script.txt', 'captions.srt', 'storyboard.md', 'metadata.json', 'video.mp4', 'render.json')
+
+
+def build_manifest(data, scenes, final, duration, silent, narration_info, ffmpeg_version):
+    """Provenance record written next to the video."""
     manifest = {
         'renderer_version': RENDERER_VERSION,
         'ffmpeg': ffmpeg_version,
@@ -472,7 +494,6 @@ def render(data, out_dir, ffmpeg=None, ffprobe=None, narration=None, narration_l
         'input_sha256': hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode('utf-8')).hexdigest(),
         'scenes': [{'seconds': s['seconds'], 'diagram': s.get('diagram', 'none')} for s in scenes],
     }
-    (out_dir / 'render.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
     return manifest
 
 
