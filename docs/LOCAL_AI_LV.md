@@ -1,0 +1,7 @@
+# Lokālais AI scenāriju adapteris
+MVP, nav aktivizēts. Python standarta bibliotēka, Ollama atsevišķs lokāls serveris. Pirms izmēģinājuma pārbaudi aparatūru, modeļa licenci, vietējo modeli un digest; izvēlies nelielu modeli pēc faktiskā RAM. Nelietot cloud modeļus. Serverim jābūt konfigurētam bez mākoņa funkcijām un ārējās tīkla piekļuves; loopback un inventory pārbaude vien nepierāda servera offline režīmu. Adapteris pats neinstalē un neielādē modeļus. Nekādu privātu datu, koda, tokenu vai maksas API. Ievadē tikai publiska tēma un iepriekš atlasītas publiskas HTTPS saites.
+
+Piemērs brief.json: {"topic":"Gravity batteries","sources":["https://www.energy.gov/eere/water/pumped-storage-hydropower"]}. Izmanto faktiskā lokālā modeļa tag/digest un tā licences avotu:
+python local_ai.py brief.json output/ai_proposal.json --model MODEL:TAG --digest SHA256 --license-note "MODEL CARD URL and license" --confirm-offline
+Izvades mapei jāeksistē, failu nepārraksta. Izvade nav engine.py ievades formāts: redaktoram jāpārbauda fakti, avoti un jāsadala scenārijs ainās. Modelis avotus neapmeklē, nevar apliecināt faktus. Nekas netiek renderēts/publicēts.
+Testi: python -m unittest discover -s tests -p test_local_ai.py -v. Astoņi mock testi, dzīva modeļa tests un aparatūras mērījumi vēl nepieciešami. API: https://docs.ollama.com/api/generate ; https://ollama.com/blog/structured-outputs . Atteikšanās: nepalaiž adapteri, nav pastāvīga procesa vai konta.
