@@ -13,7 +13,7 @@ from urllib.request import Request, urlopen
 
 BOT = "orionmediacontrol_bot"
 ROOT = Path(__file__).resolve().parent
-LIMIT = 49 * 1024 * 1024
+LIMIT = 49_000_000
 TTL = 900
 
 
@@ -130,7 +130,7 @@ class Controller:
             self.pending = (nonce, digest, time.monotonic() + TTL)
         elif command in ("/approve", "/reject"):
             pending = self.pending
-            if len(parts) != 2 or pending is None or time.monotonic() > pending[2] or not secrets.compare_digest(parts[1], pending[0]):
+            if len(parts) != 2 or pending is None or time.monotonic() > pending[2] or not secrets.compare_digest(parts[1].encode(), pending[0].encode()):
                 self.api.send(self.owner, "Nederīgs vai beidzies apstiprinājums. Izmanto /preview.")
                 return
             self.pending = None
