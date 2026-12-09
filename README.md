@@ -1,6 +1,8 @@
 # ORION MEDIA 2.0 — MVP 0.2
 Offline prototype. Python 3.10+, no third-party Python packages, no API keys, no publication, no uploads.
 
+**Windows, one click:** double-click `render_preview.cmd` (checks Python/FFmpeg, runs tests, renders and opens `output\video.mp4`). Step-by-step guide in Latvian: [docs/PALAISANA_WINDOWS.md](docs/PALAISANA_WINDOWS.md).
+
 Run from the repository root:
 
 ```powershell
