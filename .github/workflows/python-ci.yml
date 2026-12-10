@@ -1,0 +1,54 @@
+name: Python CI
+on:
+  pull_request:
+    paths:
+      - '**.py'
+      - 'content/**'
+      - '.github/workflows/python-ci.yml'
+  push:
+    branches: [main]
+    paths:
+      - '**.py'
+      - 'content/**'
+      - '.github/workflows/python-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: python-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Python and media tool preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 --version
+          python3 -c 'import sys; assert sys.version_info >= (3,10), "Python 3.10+ required"'
+          if [ -f render.py ]; then
+            command -v ffmpeg
+            command -v ffprobe
+            ffmpeg -version | sed -n '1p'
+          else
+            echo "Renderer not present on this revision; editorial tests only."
+          fi
+      - name: Run existing offline tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import sys
+          import unittest
+          suite = unittest.defaultTestLoader.discover("tests")
+          if suite.countTestCases() == 0:
+              raise SystemExit("No tests discovered")
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          print(f"Tests run: {result.testsRun}; skipped: {len(result.skipped)}")
+          sys.exit(0 if result.wasSuccessful() and not result.skipped else 1)
+          PY
