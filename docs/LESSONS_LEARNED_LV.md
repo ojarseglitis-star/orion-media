@@ -20,6 +20,8 @@
 | OR-015 | RISK | Ollama loopback/inventory nepierāda servera offline režīmu; n8n/SAMO/Claude dispečers nav faktiski verificēti. | Opt-in lokāls modelis, pārbaudīt digest/licenci, offline konfigurāciju, runtime, piekļuves un izmaksas; bez privāta koda eksporta un automātiska pull. |
 | OR-016 | PROCESS | Ieplānotie uzdevumi, dokumenti un novērtējuma procenti nav gatava produkta pierādījums. | Uzrādīt faktiskus artefaktus, pārbaudītas saites, statusus un mērāmus pieņemšanas kritērijus; procentus marķēt kā aplēsi. |
 
+| OR-017 | INCIDENT | PR #4 CI run 48638770347, job 149482270249: preflight failed on missing FFmpeg before any tests ran. Original workflow assumed runner tooling. Fix in 02a819e provisions Ubuntu FFmpeg only if needed. Full CI still pending. | Explicitly provision/check tools on clean runner, use trusted OS packages, record versions, fail on missing tools or skipped tests; verify actual run and cost/time. |
+
 ## Pierādījumi
 - PR #4: https://github.com/ojarseglitis-star/orion-media/pull/4 ; rollback pierādījums https://github.com/ojarseglitis-star/orion-media/pull/4#issuecomment-7599253737 ; aktuālā Codex code review https://github.com/ojarseglitis-star/orion-media/pull/4#issuecomment-7599302017 .
 - PR #5 review https://github.com/ojarseglitis-star/orion-media/pull/5#issuecomment-7544605622 ; PR #13 review https://github.com/ojarseglitis-star/orion-media/pull/13#issuecomment-7558417792 ; PR #15 review https://github.com/ojarseglitis-star/orion-media/pull/15#issuecomment-7564937809 .
