@@ -454,7 +454,7 @@ def render(data, out_dir, ffmpeg=None, ffprobe=None, narration=None, narration_l
     silent = narration is None
     out_dir.parent.mkdir(parents=True, exist_ok=True)
     # Build the whole package in a staging folder; the existing output is only
-    # replaced after rendering and validation succeed, so it is never left mixed.
+    # installed after rendering and validation succeed, with rollback on I/O errors.
     staging = Path(tempfile.mkdtemp(prefix='.orion-staging-', dir=out_dir.parent))
     try:
         engine.build(data, staging)
@@ -465,15 +465,68 @@ def render(data, out_dir, ffmpeg=None, ffprobe=None, narration=None, narration_l
         duration = validate_probe(probe(ffprobe_bin, video), total, not silent)
         manifest = build_manifest(data, scenes, video, duration, silent, narration_info, ffmpeg_version)
         (staging / 'render.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
-        out_dir.mkdir(exist_ok=True)
-        for name in PACKAGE_FILES:
-            os.replace(staging / name, out_dir / name)
+        install_package(staging, out_dir)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
     return manifest
 
 
 PACKAGE_FILES = ('script.txt', 'captions.srt', 'storyboard.md', 'metadata.json', 'video.mp4', 'render.json')
+
+
+def install_package(staging, out_dir):
+    """Install validated files; restore the previous package on replacement errors.
+
+    This is not a crash-atomic transaction or a multi-writer lock. Keep the
+    manifest absent while changing the other files, and restore it last.
+    """
+    out_dir.mkdir(exist_ok=True)
+    backup = Path(tempfile.mkdtemp(prefix='.orion-backup-', dir=out_dir.parent))
+    manifest = 'render.json'
+    changed = []
+    preserve_backup = False
+    try:
+        for name in PACKAGE_FILES:
+            target = out_dir / name
+            if target.is_symlink() or (target.exists() and not target.is_file()):
+                raise RenderError(f'Unsafe output target: {target}')
+            if target.exists():
+                shutil.copy2(target, backup / name)
+        try:
+            if (out_dir / manifest).exists():
+                (out_dir / manifest).unlink()
+                changed.append(manifest)
+            for name in PACKAGE_FILES:
+                os.replace(staging / name, out_dir / name)
+                if name not in changed:
+                    changed.append(name)
+        except OSError as exc:
+            failures = []
+            for name in reversed(changed):
+                if name == manifest:
+                    continue
+                try:
+                    if (backup / name).exists():
+                        shutil.copy2(backup / name, out_dir / name)
+                    else:
+                        (out_dir / name).unlink(missing_ok=True)
+                except OSError:
+                    failures.append(name)
+            if manifest in changed and not failures:
+                try:
+                    if (backup / manifest).exists():
+                        shutil.copy2(backup / manifest, out_dir / manifest)
+                    else:
+                        (out_dir / manifest).unlink(missing_ok=True)
+                except OSError:
+                    failures.append(manifest)
+            if failures:
+                preserve_backup = True
+                raise RenderError(f'Package installation and rollback failed; recover previous files from {backup}') from exc
+            raise RenderError('Package installation failed; previous files restored') from exc
+    finally:
+        if not preserve_backup:
+            shutil.rmtree(backup, ignore_errors=True)
 
 
 def build_manifest(data, scenes, final, duration, silent, narration_info, ffmpeg_version):
