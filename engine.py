@@ -10,7 +10,8 @@ def timestamp(seconds):
     return f'{h:02}:{m:02}:{s:02},000'
 
 
-def build(data, out):
+def validate(data):
+    """Validate a pilot document and return (sources, scenes, total_seconds). Fails closed."""
     if not isinstance(data, dict):
         raise ValueError('Expected JSON object')
     for key in ('title', 'description'):
@@ -23,8 +24,7 @@ def build(data, out):
     if not isinstance(scenes, list) or not scenes:
         raise ValueError('Scenes required')
     elapsed = 0
-    captions, voices, boards = [], [], []
-    for i, scene in enumerate(scenes, 1):
+    for scene in scenes:
         if not isinstance(scene, dict):
             raise ValueError('Invalid scene')
         duration = scene.get('seconds')
@@ -33,12 +33,22 @@ def build(data, out):
         for key in ('voice', 'visual'):
             if not isinstance(scene.get(key), str) or not scene[key].strip():
                 raise ValueError(f'Missing scene {key}')
+        elapsed += duration
+    if not 15 <= elapsed <= 60:
+        raise ValueError('Pilot duration must be 15–60 seconds')
+    return sources, scenes, elapsed
+
+
+def build(data, out):
+    sources, scenes, _ = validate(data)
+    elapsed = 0
+    captions, voices, boards = [], [], []
+    for i, scene in enumerate(scenes, 1):
+        duration = scene['seconds']
         captions.append(f'{i}\n{timestamp(elapsed)} --> {timestamp(elapsed + duration)}\n{scene["voice"]}\n')
         voices.append(scene['voice'])
         boards.append(f'{elapsed}–{elapsed + duration}s: {scene["visual"]}')
         elapsed += duration
-    if not 15 <= elapsed <= 60:
-        raise ValueError('Pilot duration must be 15–60 seconds')
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     for name, value in {'script.txt': '\n\n'.join(voices), 'captions.srt': '\n'.join(captions), 'storyboard.md': '# Draft storyboard\n\n'+'\n\n'.join(boards), 'metadata.json': json.dumps({'title': data['title'], 'description': data['description'], 'sources': sources, 'duration_seconds': elapsed, 'status': 'draft', 'publication_ready': False}, indent=2)}.items():

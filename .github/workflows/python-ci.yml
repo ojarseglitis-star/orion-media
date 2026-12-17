@@ -20,11 +20,19 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+      - name: Provision FFmpeg for renderer tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f render.py ] && { ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; }; then
+            sudo apt-get update -q
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
       - name: Python and media tool preflight
         shell: bash
         run: |
@@ -32,8 +40,8 @@ jobs:
           python3 --version
           python3 -c 'import sys; assert sys.version_info >= (3,10), "Python 3.10+ required"'
           if [ -f render.py ]; then
-            command -v ffmpeg
-            command -v ffprobe
+            command -v ffmpeg || { echo 'Required FFmpeg missing'; exit 1; }
+            command -v ffprobe || { echo 'Required FFprobe missing'; exit 1; }
             ffmpeg -version | sed -n '1p'
           else
             echo "Renderer not present on this revision; editorial tests only."
