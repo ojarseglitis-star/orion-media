@@ -33,3 +33,8 @@ Pirms katra uzdevuma lasīt AGENTS.md un šo reģistru, identificēt attiecinām
 
 ## 2026-12-16 — OR-018, OR-017 un OR-014
 PR #4 un main neatkarīgi pievienoja python-ci.yml. Konflikta dēļ nebija jaunas CI izpildes. cc4abb4c6ace1994d386ced872529422d8a42039 saglabā FFmpeg instalēšanu un abu zaru testus. https://github.com/ojarseglitis-star/orion-media/actions/runs/49663242756 — 67/67, 0 izlaisti. Turpmāk pārbaudīt mergeable, precīzo head un izlaistos testus. Windows lokāli nav FFmpeg, api.telegram.org DNS neizdevās. Diviem Windows Media Foundation priekšskatījumiem identiski mdat un SRT, MP4 metadati atšķiras. Frāžu WAV robežas nav vārdu laiki. Jaunajam animācijas kodam vajadzīgs atsevišķs CI un recenzija. Balss komerctiesības un dzīvais bota savienojums neapstiprināti.
+
+## 2026-12-22 — OR-019 un OR-020 (issue #8)
+- OR-019 INCIDENT. `engine.py`, palaists atsevišķi, pieņēma ainas tekstu ar rindu pārtraukumiem vai `-->`, un `captions.srt` varēja rasties viltotas vai sadalītas subtitru rindas. `render.py` rindu pārtraukumus jau noraidīja fonta pārbaudē, bet `-->` pieņēma. Labojums 8a64c7eec37750cb61101744180dff262b086f87; regresija `test_text_that_would_break_srt_rejected` pirms labojuma krita visos 6 gadījumos.
+- OR-020 INCIDENT. Telegram sasaistes termiņu pārbaudīja tikai pirms `getUpdates`, tāpēc kodu, kas pienāca gaidīšanas laikā pēc 180 s, pieņēma. Ietekme maza, jo kods ir nejaušs un vienreizējs. Labojums tajā pašā commit; regresija `test_code_arriving_after_deadline_rejected` pirms labojuma krita.
+- Pārbaude: Linux, Python 3.13.18, FFmpeg 6.1.1-3ubuntu5, 82/82, 0 izlaisti. GitHub CI šim zaram nav palaists, neatkarīgas recenzijas nav. Windows un dzīvais Telegram nav pārbaudīti.
