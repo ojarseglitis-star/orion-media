@@ -33,6 +33,9 @@ def validate(data):
         for key in ('voice', 'visual'):
             if not isinstance(scene.get(key), str) or not scene[key].strip():
                 raise ValueError(f'Missing scene {key}')
+        # Voice text becomes one SRT cue; line breaks or an arrow could forge extra cues.
+        if '-->' in scene['voice'] or any(ord(c) < 32 or c in '\x7f\x85\u2028\u2029' for c in scene['voice']):
+            raise ValueError('Scene voice must be a single line without control characters or "-->"')
         elapsed += duration
     if not 15 <= elapsed <= 60:
         raise ValueError('Pilot duration must be 15–60 seconds')
