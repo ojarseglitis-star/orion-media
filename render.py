@@ -402,8 +402,8 @@ def probe(ffprobe, path):
         raise RenderError('ffprobe returned invalid JSON') from exc
 
 
-def validate_probe(info, expected_seconds, expect_audio):
-    """Fail closed unless the file is exactly what the pilot spec requires."""
+def validate_probe(info, expected_seconds, expect_audio, width=WIDTH, height=HEIGHT, fps=FPS):
+    """Fail closed unless the file is exactly what the spec (default: pilot) requires."""
     streams = info.get('streams') or []
     video = [s for s in streams if s.get('codec_type') == 'video']
     audio = [s for s in streams if s.get('codec_type') == 'audio']
@@ -412,14 +412,14 @@ def validate_probe(info, expected_seconds, expect_audio):
         errors.append(f'expected 1 video stream, found {len(video)}')
     else:
         v = video[0]
-        if (v.get('width'), v.get('height')) != (WIDTH, HEIGHT):
-            errors.append(f'dimensions {v.get("width")}x{v.get("height")} != {WIDTH}x{HEIGHT}')
+        if (v.get('width'), v.get('height')) != (width, height):
+            errors.append(f'dimensions {v.get("width")}x{v.get("height")} != {width}x{height}')
         if v.get('codec_name') != 'h264':
             errors.append(f'video codec {v.get("codec_name")} != h264')
         if v.get('pix_fmt') != 'yuv420p':
             errors.append(f'pixel format {v.get("pix_fmt")} != yuv420p')
-        if v.get('avg_frame_rate') != f'{FPS}/1':
-            errors.append(f'frame rate {v.get("avg_frame_rate")} != {FPS}/1')
+        if v.get('avg_frame_rate') != f'{fps}/1':
+            errors.append(f'frame rate {v.get("avg_frame_rate")} != {fps}/1')
     if expect_audio and len(audio) != 1:
         errors.append(f'expected 1 audio stream, found {len(audio)}')
     if not expect_audio and audio:
