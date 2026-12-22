@@ -10,7 +10,10 @@ def timestamp(seconds):
     return f'{h:02}:{m:02}:{s:02},000'
 
 
-def validate(data):
+PILOT_SECONDS = (15, 60)
+
+
+def validate(data, limits=PILOT_SECONDS):
     """Validate a pilot document and return (sources, scenes, total_seconds). Fails closed."""
     if not isinstance(data, dict):
         raise ValueError('Expected JSON object')
@@ -37,13 +40,13 @@ def validate(data):
         if '-->' in scene['voice'] or any(ord(c) < 32 or c in '\x7f\x85\u2028\u2029' for c in scene['voice']):
             raise ValueError('Scene voice must be a single line without control characters or "-->"')
         elapsed += duration
-    if not 15 <= elapsed <= 60:
-        raise ValueError('Pilot duration must be 15–60 seconds')
+    if not limits[0] <= elapsed <= limits[1]:
+        raise ValueError(f'Total duration must be {limits[0]}–{limits[1]} seconds')
     return sources, scenes, elapsed
 
 
-def build(data, out):
-    sources, scenes, _ = validate(data)
+def build(data, out, limits=PILOT_SECONDS):
+    sources, scenes, _ = validate(data, limits)
     elapsed = 0
     captions, voices, boards = [], [], []
     for i, scene in enumerate(scenes, 1):
