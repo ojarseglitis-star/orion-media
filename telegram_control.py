@@ -162,7 +162,8 @@ def run():
         for update in updates:
             offset = max(offset, update["update_id"] + 1)
             pair = private_message(update)
-            if owner is None and pair and secrets.compare_digest(pair[1].encode(), challenge.encode()):
+            # A long poll can return after the deadline, so check it again here.
+            if owner is None and time.monotonic() < deadline and pair and secrets.compare_digest(pair[1].encode(), challenge.encode()):
                 owner = pair[0]
     if owner is None:
         raise BotError("Pairing expired. Restart and try again.")
