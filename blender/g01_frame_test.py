@@ -3,14 +3,18 @@
     blender -b --python-exit-code 1 -P blender/g01_frame_test.py -- OUT --samples 32 128
     python blender/g01_frame_test.py OUT --samples 32 128        # Python 3.11 with bpy 4.5.18
 
+    ... OUT --samples 32 --animation        # all 120 frames; run again to resume
+
 Writes PNG stills and frames.json (times, samples, versions, hashes, licences).
-No downloads, no external assets, no full animation. Nothing is published.
+No downloads, no external assets. Nothing is published.
 """
 import argparse
 import hashlib
 import json
 import math
+import shutil
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -44,6 +48,23 @@ def rope_ends(frame):
 def rope_y():
     """The weight hangs directly under the tangent point, so the ropes stay vertical."""
     return -(DRUM_RADIUS + ROPE_RADIUS)
+
+
+def sha256(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def pending(rows, output, frames, samples):
+    """Frames still to render: a frame counts as done only if its file matches the recorded hash."""
+    done = {r['frame'] for r in rows if r['samples'] == samples and (output / r['file']).is_file()
+            and sha256(output / r['file']) == r['sha256']}
+    return [f for f in frames if f not in done]
+
+
+def write_json(path, value):
+    part = path.with_suffix('.part')
+    part.write_text(json.dumps(value, indent=2) + '\n', encoding='utf-8')
+    part.replace(path)
 
 
 def build(bpy):
@@ -209,10 +230,13 @@ def main(argv):
     p.add_argument('output', type=Path)
     p.add_argument('--samples', type=int, nargs='+', default=[32, 128])
     p.add_argument('--no-denoise', action='store_true')
+    p.add_argument('--animation', action='store_true', help='render all frames with one sample count, resumable')
     p.add_argument('--scale', type=int, default=100, help='resolution in percent, for framing checks only')
     a = p.parse_args(argv)
     if any(n < 1 for n in a.samples) or not 1 <= a.scale <= 100:
         p.error('samples must be positive and scale 1-100')
+    if a.animation and len(a.samples) != 1:
+        p.error('--animation needs exactly one --samples value')
     import bpy
     scene, pose = build(bpy)
     scene.render.engine = 'CYCLES'
@@ -227,24 +251,35 @@ def main(argv):
     scene.render.fps = FPS
     scene.render.image_settings.file_format = 'PNG'
     a.output.mkdir(parents=True, exist_ok=True)
+    report = {'blender': bpy.app.version_string, 'engine': 'CYCLES', 'device': 'CPU',
+              'denoiser': None if a.no_denoise else 'OPENIMAGEDENOISE', 'width': WIDTH * a.scale // 100,
+              'height': HEIGHT * a.scale // 100, 'fps': FPS, 'cycle_frames': FRAMES, 'publication_ready': False,
+              'script_sha256': sha256(__file__), 'assets': [],
+              'license': 'Original procedural scene; no external models, textures or HDRIs.'}
+    log = a.output / 'frames.json'
     rows = []
+    if a.animation and log.exists():
+        old = json.loads(log.read_text(encoding='utf-8'))
+        rows = old.pop('renders')
+        if old != report:
+            p.error('output folder holds frames from other settings or another script version')
     for samples in a.samples:
         scene.cycles.samples = samples
-        for frame in TEST_FRAMES:
+        for frame in pending(rows, a.output, range(FRAMES) if a.animation else TEST_FRAMES, samples):
             pose(frame)
-            path = (a.output / f'g01_f{frame:03}_s{samples}.png').resolve()
-            scene.render.filepath = str(path)
-            start = time.perf_counter()
-            bpy.ops.render.render(write_still=True)
-            seconds = round(time.perf_counter() - start, 2)
-            rows.append({'frame': frame, 'samples': samples, 'seconds': seconds, 'file': path.name,
-                         'sha256': hashlib.sha256(path.read_bytes()).hexdigest()})
+            path = a.output / f'g01_f{frame:03}_s{samples}.png'
+            with tempfile.TemporaryDirectory() as tmp:
+                still = Path(tmp) / path.name
+                scene.render.filepath = str(still)
+                start = time.perf_counter()
+                bpy.ops.render.render(write_still=True)
+                seconds = round(time.perf_counter() - start, 2)
+                digest = sha256(still)
+                shutil.copyfile(still, path)
+            rows = [r for r in rows if (r['frame'], r['samples']) != (frame, samples)]
+            rows.append({'frame': frame, 'samples': samples, 'seconds': seconds, 'file': path.name, 'sha256': digest})
+            write_json(log, {**report, 'renders': rows})
             print(f'frame {frame} samples {samples}: {seconds} s', flush=True)
-    report = {'blender': bpy.app.version_string, 'engine': 'CYCLES', 'device': 'CPU',
-              'denoiser': None if a.no_denoise else 'OPENIMAGEDENOISE', 'width': WIDTH * a.scale // 100, 'height': HEIGHT * a.scale // 100,
-              'fps': FPS, 'cycle_frames': FRAMES, 'renders': rows, 'publication_ready': False,
-              'assets': [], 'license': 'Original procedural scene; no external models, textures or HDRIs.'}
-    (a.output / 'frames.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
 
 
 if __name__ == '__main__':

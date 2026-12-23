@@ -1,6 +1,7 @@
 """Motion of the G01 scene without Blender: taut ropes, no slip, no collisions."""
 import math
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -35,6 +36,18 @@ class MotionTest(unittest.TestCase):
         turns = [g.drum_angle(f) / math.tau for f in g.TEST_FRAMES]
         self.assertEqual(g.TEST_FRAMES, (0, g.FRAMES // 2, g.FRAMES - 1))
         self.assertTrue(turns[0] < turns[1] < turns[2])
+
+    def test_resume_repeats_missing_and_damaged_frames(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out, rows = Path(tmp), []
+            for frame in range(4):
+                path = out / f'{frame}.png'
+                path.write_bytes(bytes([frame]))
+                rows.append({'frame': frame, 'samples': 32, 'file': path.name, 'sha256': g.sha256(path)})
+            (out / '1.png').write_bytes(b'cut off')
+            (out / '2.png').unlink()
+            self.assertEqual(g.pending(rows, out, range(5), 32), [1, 2, 4])
+            self.assertEqual(g.pending(rows, out, range(5), 64), [0, 1, 2, 3, 4])
 
 
 if __name__ == '__main__':
