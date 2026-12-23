@@ -1,7 +1,7 @@
 """Three-frame 1920x1080 Cycles test of an original gravity-storage scene (issue #22).
 
     blender -b --python-exit-code 1 -P blender/g01_frame_test.py -- OUT --samples 32 128
-    python blender/g01_frame_test.py OUT --samples 32 128        # Python with the bpy module
+    python blender/g01_frame_test.py OUT --samples 32 128        # Python 3.11 with bpy 4.5.18
 
 Writes PNG stills and frames.json (times, samples, versions, hashes, licences).
 No downloads, no external assets, no full animation. Nothing is published.
@@ -64,6 +64,12 @@ def build(bpy):
         return m
 
     concrete = material('concrete', (0.22, 0.22, 0.21), 0, 0.85)
+    nodes, links = concrete.node_tree.nodes, concrete.node_tree.links      # subtle surface relief
+    noise, bump = nodes.new('ShaderNodeTexNoise'), nodes.new('ShaderNodeBump')
+    noise.inputs['Scale'].default_value, noise.inputs['Detail'].default_value = 25, 8
+    bump.inputs['Strength'].default_value = 0.8
+    links.new(noise.outputs[0], bump.inputs['Height'])
+    links.new(bump.outputs[0], next(n for n in nodes if n.type == 'BSDF_PRINCIPLED').inputs['Normal'])
     steel = material('steel', (0.45, 0.47, 0.5), 1, 0.35)
     dark = material('dark steel', (0.06, 0.07, 0.08), 1, 0.45)
     yellow = material('safety yellow', (0.8, 0.42, 0.03), 0, 0.5)
@@ -103,8 +109,8 @@ def build(bpy):
         return obj
 
     # Hall and frame
-    box('floor', (30, 24, 0.2), (0, 0, -0.1), concrete, bevel=0)
-    box('back wall', (30, 0.3, 14), (0, 5, 7), concrete, bevel=0)
+    box('floor', (60, 40, 0.2), (0, 0, -0.1), concrete, bevel=0)
+    box('back wall', (60, 0.3, 14), (0, 5, 7), concrete, bevel=0)
     for x in (-2.6, 2.6):
         for y in (-1.6, 1.0):
             box('column', (0.3, 0.3, 6.4), (x, y, 3.2), yellow)
@@ -137,13 +143,13 @@ def build(bpy):
     big, small = 0.9, 0.9 / GEAR_RATIO
     big_gear = gear('drum gear', big, (3.1, 0, DRUM_Z), 36, steel)
     pinion = gear('generator pinion', small, (3.1, big + small + 0.02, DRUM_Z), 12, dark)
-    cylinder('generator', 0.55, 1.5, (4.1, big + small + 0.02, DRUM_Z), green, bevel=0.05)
+    cylinder('generator', 0.55, 1.5, (4.7, big + small + 0.02, DRUM_Z), green, bevel=0.05)
     for k in range(5):
-        cylinder('cooling fin', 0.6, 0.05, (3.6 + 0.25 * k, big + small + 0.02, DRUM_Z), green)
-    cylinder('generator shaft', 0.08, 1.2, (3.4, big + small + 0.02, DRUM_Z), steel)
-    box('generator base', (2.0, 1.6, 0.2), (4.0, 1.2, 6.3), dark)
-    box('generator column', (0.3, 0.3, 6.2), (4.4, 1.2, 3.1), yellow)
-    box('indicator', (0.2, 0.06, 0.2), (4.1, 0.6, 7.45), lamp)
+        cylinder('cooling fin', 0.6, 0.05, (4.2 + 0.25 * k, big + small + 0.02, DRUM_Z), green)
+    cylinder('generator shaft', 0.08, 1.4, (3.6, big + small + 0.02, DRUM_Z), steel)
+    box('generator base', (1.9, 1.4, 0.2), (4.7, 1.2, 6.3), dark)
+    box('generator column', (0.3, 0.3, 6.2), (4.7, 1.2, 3.1), yellow)
+    box('indicator', (0.2, 0.06, 0.2), (4.7, 0.6, 7.3), lamp)
 
     # Weight and ropes
     weight = empty('weight centre', (0, rope_y(), TOP_Z))
@@ -177,9 +183,9 @@ def build(bpy):
     background.inputs[0].default_value = (0.02, 0.025, 0.035, 1)
 
     camera = bpy.data.objects.new('camera', bpy.data.cameras.new('camera'))
-    camera.data.lens = 32
-    camera.location = (3.2, -11.5, 4.6)
-    camera.rotation_euler = (Vector((0.9, 0, 4.1)) - camera.location).to_track_quat('-Z', 'Y').to_euler()
+    camera.data.lens = 34
+    camera.location = (9.5, -11.5, 6.6)
+    camera.rotation_euler = (Vector((1.2, 0, 4.15)) - camera.location).to_track_quat('-Z', 'Y').to_euler()
     scene.collection.objects.link(camera)
     scene.camera = camera
 
@@ -203,9 +209,10 @@ def main(argv):
     p.add_argument('output', type=Path)
     p.add_argument('--samples', type=int, nargs='+', default=[32, 128])
     p.add_argument('--no-denoise', action='store_true')
+    p.add_argument('--scale', type=int, default=100, help='resolution in percent, for framing checks only')
     a = p.parse_args(argv)
-    if any(n < 1 for n in a.samples):
-        p.error('samples must be positive')
+    if any(n < 1 for n in a.samples) or not 1 <= a.scale <= 100:
+        p.error('samples must be positive and scale 1-100')
     import bpy
     scene, pose = build(bpy)
     scene.render.engine = 'CYCLES'
@@ -216,7 +223,7 @@ def main(argv):
     if not a.no_denoise:
         scene.cycles.denoiser = 'OPENIMAGEDENOISE'
     scene.render.resolution_x, scene.render.resolution_y = WIDTH, HEIGHT
-    scene.render.resolution_percentage = 100
+    scene.render.resolution_percentage = a.scale
     scene.render.fps = FPS
     scene.render.image_settings.file_format = 'PNG'
     a.output.mkdir(parents=True, exist_ok=True)
@@ -234,7 +241,7 @@ def main(argv):
                          'sha256': hashlib.sha256(path.read_bytes()).hexdigest()})
             print(f'frame {frame} samples {samples}: {seconds} s', flush=True)
     report = {'blender': bpy.app.version_string, 'engine': 'CYCLES', 'device': 'CPU',
-              'denoiser': None if a.no_denoise else 'OPENIMAGEDENOISE', 'width': WIDTH, 'height': HEIGHT,
+              'denoiser': None if a.no_denoise else 'OPENIMAGEDENOISE', 'width': WIDTH * a.scale // 100, 'height': HEIGHT * a.scale // 100,
               'fps': FPS, 'cycle_frames': FRAMES, 'renders': rows, 'publication_ready': False,
               'assets': [], 'license': 'Original procedural scene; no external models, textures or HDRIs.'}
     (a.output / 'frames.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
