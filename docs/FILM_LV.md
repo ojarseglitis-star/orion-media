@@ -51,7 +51,7 @@ python film.py filma.json output --mode production --narration balss.wav --narra
 Režīms nosaka salikšanas un kodēšanas kvalitāti. 3D attēla kvalitāti (paraugu skaitu, izšķirtspēju) nosaka Blender aina.
 
 ## Klipa prasības
-MP4 vai MOV, nemainīgs profila kadru skaits sekundē, BT.709 vai bez krāsu atzīmes, bez rindpārleces. Klipam jābūt vismaz tik garam kā ainai; lieko beigu daļu nogriež un manifestā ieraksta abus kadru skaitus. Klipa skaņu neizmanto.
+MP4 vai MOV, nemainīgs profila kadru skaits sekundē, BT.709 vai sRGB, vai bez krāsu atzīmes, bez rindpārleces. Klipam jābūt vismaz tik garam kā ainai; lieko beigu daļu nogriež un manifestā ieraksta abus kadru skaitus. Klipa skaņu neizmanto.
 
 ## Ko tas vēl nedara
 - Pārejas, krāsu korekcija, mūzika un skaņas efekti.

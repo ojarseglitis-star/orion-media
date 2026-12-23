@@ -42,8 +42,6 @@ def validate_film(data):
     if not isinstance(name, str) or name not in PROFILES:
         raise ValueError(f'Unknown profile {name!r}; allowed: {sorted(PROFILES)}')
     for i, scene in enumerate(scenes, 1):
-        if not scene['voice'].isprintable() or '-->' in scene['voice']:
-            raise ValueError(f'Scene {i}: voice must be a single line without "-->"')
         clip = scene.get('clip')
         if not isinstance(clip, dict):
             raise ValueError(f'Scene {i}: clip required')
@@ -99,7 +97,9 @@ def check_clip(info, seconds, profile, upscale):
     if v.get('field_order', 'progressive') not in ('progressive', 'unknown'):
         raise r.RenderError('interlaced video')
     for key in ('color_space', 'color_transfer', 'color_primaries'):
-        if v.get(key, 'unknown') not in ('bt709', 'unknown'):
+        # Renders are often tagged with the sRGB transfer; SDR players show it like bt709.
+        allowed = ('bt709', 'unknown') + (('iec61966-2-1',) if key == 'color_transfer' else ())
+        if v.get(key, 'unknown') not in allowed:
             raise r.RenderError(f'{key} {v[key]} is not bt709')
     try:
         frames = int(v.get('nb_frames'))

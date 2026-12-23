@@ -109,6 +109,9 @@ class ClipProbeTest(unittest.TestCase):
         for upscale in (True, False):
             self.assertEqual(film.check_clip(clip_probe(), 3, self.profile, upscale)['frames_used'], 90)
 
+    def test_srgb_transfer_is_accepted(self):
+        film.check_clip(clip_probe(color_transfer='iec61966-2-1'), 3, self.profile, False)
+
     def test_only_preview_scales(self):
         small = clip_probe(width=960, height=540)
         film.check_clip(small, 3, self.profile, True)
