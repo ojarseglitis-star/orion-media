@@ -1,0 +1,244 @@
+"""Three-frame 1920x1080 Cycles test of an original gravity-storage scene (issue #22).
+
+    blender -b --python-exit-code 1 -P blender/g01_frame_test.py -- OUT --samples 32 128
+    python blender/g01_frame_test.py OUT --samples 32 128        # Python with the bpy module
+
+Writes PNG stills and frames.json (times, samples, versions, hashes, licences).
+No downloads, no external assets, no full animation. Nothing is published.
+"""
+import argparse
+import hashlib
+import json
+import math
+import sys
+import time
+from pathlib import Path
+
+FPS, FRAMES = 24, 120
+TEST_FRAMES = (0, 60, 119)
+WIDTH, HEIGHT = 1920, 1080
+DRUM_RADIUS, DRUM_Z = 0.6, 7.0
+ROPE_RADIUS = 0.035
+ROPE_X = (-0.7, 0.7)                    # two ropes, one near each end of the drum
+WEIGHT_SIZE = (2.2, 1.6, 1.6)
+TOP_Z, BOTTOM_Z = 5.0, 1.4              # centre of the weight
+GEAR_RATIO = 3.0                        # generator turns per drum turn
+
+
+def weight_z(frame):
+    """Controlled lowering: smooth start and stop, never upwards."""
+    u = min(max(frame / (FRAMES - 1), 0.0), 1.0)
+    return TOP_Z + (BOTTOM_Z - TOP_Z) * u * u * (3 - 2 * u)
+
+
+def drum_angle(frame):
+    """Radians unwound. The rope centre line leaves the drum at DRUM_RADIUS + ROPE_RADIUS."""
+    return (TOP_Z - weight_z(frame)) / (DRUM_RADIUS + ROPE_RADIUS)
+
+
+def rope_ends(frame):
+    """(z_top, z_bottom) of the straight rope: tangent point on the drum to the weight's top."""
+    return DRUM_Z, weight_z(frame) + WEIGHT_SIZE[2] / 2
+
+
+def rope_y():
+    """The weight hangs directly under the tangent point, so the ropes stay vertical."""
+    return -(DRUM_RADIUS + ROPE_RADIUS)
+
+
+def build(bpy):
+    from mathutils import Vector
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+
+    def material(name, color, metallic, roughness, emission=0.0):
+        m = bpy.data.materials.new(name)
+        m.use_nodes = True
+        s = next(n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED').inputs
+        s['Base Color'].default_value = (*color, 1)
+        s['Metallic'].default_value = metallic
+        s['Roughness'].default_value = roughness
+        if emission:
+            s['Emission Color'].default_value = (*color, 1)
+            s['Emission Strength'].default_value = emission
+        return m
+
+    concrete = material('concrete', (0.22, 0.22, 0.21), 0, 0.85)
+    steel = material('steel', (0.45, 0.47, 0.5), 1, 0.35)
+    dark = material('dark steel', (0.06, 0.07, 0.08), 1, 0.45)
+    yellow = material('safety yellow', (0.8, 0.42, 0.03), 0, 0.5)
+    green = material('generator green', (0.03, 0.25, 0.14), 0.2, 0.45)
+    lamp = material('indicator', (0.1, 1.0, 0.35), 0, 0.5, 8)
+
+    def finish(obj, name, mat, parent=None, bevel=0.0):
+        obj.name = name
+        obj.data.materials.append(mat)
+        if bevel:
+            b = obj.modifiers.new('bevel', 'BEVEL')
+            b.width, b.segments = bevel, 3
+        if parent:
+            obj.parent = parent
+        return obj
+
+    def box(name, size, at, mat, parent=None, bevel=0.02):
+        bpy.ops.mesh.primitive_cube_add(size=1, location=at)
+        obj = bpy.context.object
+        obj.scale = size
+        bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+        return finish(obj, name, mat, parent, bevel)
+
+    def cylinder(name, radius, length, at, mat, axis='X', parent=None, bevel=0.01):
+        turn = {'X': (0, math.pi / 2, 0), 'Y': (math.pi / 2, 0, 0), 'Z': (0, 0, 0)}[axis]
+        bpy.ops.mesh.primitive_cylinder_add(radius=radius, depth=length, vertices=64, location=at, rotation=turn)
+        bpy.ops.object.transform_apply(location=False, rotation=True, scale=False)
+        obj = bpy.context.object
+        for face in obj.data.polygons:
+            face.use_smooth = len(face.vertices) == 4
+        return finish(obj, name, mat, parent, bevel)
+
+    def empty(name, at):
+        obj = bpy.data.objects.new(name, None)
+        obj.location = at
+        scene.collection.objects.link(obj)
+        return obj
+
+    # Hall and frame
+    box('floor', (30, 24, 0.2), (0, 0, -0.1), concrete, bevel=0)
+    box('back wall', (30, 0.3, 14), (0, 5, 7), concrete, bevel=0)
+    for x in (-2.6, 2.6):
+        for y in (-1.6, 1.0):
+            box('column', (0.3, 0.3, 6.4), (x, y, 3.2), yellow)
+        box('side beam', (0.35, 3.2, 0.35), (x, -0.3, 6.3), yellow)
+        box('bearing', (0.3, 0.6, 1.0), (x, 0, 6.9), dark)
+    box('rear beam', (5.5, 0.3, 0.35), (0, 1.0, 6.3), yellow)
+    for x in (-1.25, 1.25):
+        box('guide rail', (0.08, 0.12, 6.2), (x, rope_y(), 3.1), steel)
+
+    # Drum, gears and generator. Every rotating part has off-axis marks, so rotation is visible.
+    drum = empty('drum axis', (0, 0, DRUM_Z))
+    cylinder('drum', DRUM_RADIUS, 3.2, (0, 0, 0), steel, parent=drum)
+    cylinder('drum shaft', 0.12, 6.6, (0, 0, 0), dark, parent=drum)
+    for x in (-1.6, 1.6):
+        cylinder('flange', 0.9, 0.1, (x, 0, 0), dark, parent=drum)
+        for k in range(6):
+            a = k * math.tau / 6
+            cylinder('flange bolt', 0.06, 0.16, (x, 0.72 * math.cos(a), 0.72 * math.sin(a)), yellow, parent=drum)
+
+    def gear(name, radius, at, teeth, mat):
+        axis = empty(name + ' axis', at)
+        cylinder(name, radius - 0.04, 0.22, (0, 0, 0), mat, parent=axis)
+        for k in range(teeth):
+            a = k * math.tau / teeth
+            tooth = box(name + ' tooth', (0.22, 0.09, 0.1), (0, radius * math.cos(a), radius * math.sin(a)), mat, axis, 0.01)
+            tooth.rotation_euler = (a + math.pi / 2, 0, 0)
+        cylinder(name + ' mark', radius * 0.12, 0.26, (0, radius * 0.6, 0), yellow, parent=axis)
+        return axis
+
+    big, small = 0.9, 0.9 / GEAR_RATIO
+    big_gear = gear('drum gear', big, (3.1, 0, DRUM_Z), 36, steel)
+    pinion = gear('generator pinion', small, (3.1, big + small + 0.02, DRUM_Z), 12, dark)
+    cylinder('generator', 0.55, 1.5, (4.1, big + small + 0.02, DRUM_Z), green, bevel=0.05)
+    for k in range(5):
+        cylinder('cooling fin', 0.6, 0.05, (3.6 + 0.25 * k, big + small + 0.02, DRUM_Z), green)
+    cylinder('generator shaft', 0.08, 1.2, (3.4, big + small + 0.02, DRUM_Z), steel)
+    box('generator base', (2.0, 1.6, 0.2), (4.0, 1.2, 6.3), dark)
+    box('generator column', (0.3, 0.3, 6.2), (4.4, 1.2, 3.1), yellow)
+    box('indicator', (0.2, 0.06, 0.2), (4.1, 0.6, 7.45), lamp)
+
+    # Weight and ropes
+    weight = empty('weight centre', (0, rope_y(), TOP_Z))
+    box('weight', WEIGHT_SIZE, (0, 0, 0), concrete, weight, 0.06)
+    for z in (-0.6, 0.6):
+        box('weight band', (WEIGHT_SIZE[0] + 0.04, WEIGHT_SIZE[1] + 0.04, 0.12), (0, 0, z), dark, weight)
+    ropes = []
+    for x in ROPE_X:
+        box('rope lug', (0.2, 0.2, 0.12), (x, 0, WEIGHT_SIZE[2] / 2), yellow, weight)
+        ropes.append(cylinder('rope', ROPE_RADIUS, 1, (x, rope_y(), 0), steel, 'Z', bevel=0))
+        for k in range(5):
+            bpy.ops.mesh.primitive_torus_add(major_radius=DRUM_RADIUS + ROPE_RADIUS, minor_radius=ROPE_RADIUS,
+                                             major_segments=96, minor_segments=12, rotation=(0, math.pi / 2, 0),
+                                             location=(x + (k - 2) * 2.2 * ROPE_RADIUS, 0, DRUM_Z))
+            finish(bpy.context.object, 'rope winding', steel)
+
+    def area(name, at, target, size, power, color):
+        data = bpy.data.lights.new(name, 'AREA')
+        data.size, data.energy, data.color = size, power, color
+        obj = bpy.data.objects.new(name, data)
+        obj.location = at
+        obj.rotation_euler = (Vector(target) - Vector(at)).to_track_quat('-Z', 'Y').to_euler()
+        scene.collection.objects.link(obj)
+
+    area('key', (-6, -7, 10), (0, 0, 4.5), 4, 1400, (1.0, 0.86, 0.7))
+    area('fill', (8, -6, 5), (1, 0, 5), 5, 500, (0.65, 0.8, 1.0))
+    area('rim', (3, 4, 11), (0, 0, 6), 3, 700, (0.8, 0.9, 1.0))
+    scene.world = bpy.data.worlds.new('hall')
+    scene.world.use_nodes = True
+    background = next(n for n in scene.world.node_tree.nodes if n.type == 'BACKGROUND')
+    background.inputs[0].default_value = (0.02, 0.025, 0.035, 1)
+
+    camera = bpy.data.objects.new('camera', bpy.data.cameras.new('camera'))
+    camera.data.lens = 32
+    camera.location = (3.2, -11.5, 4.6)
+    camera.rotation_euler = (Vector((0.9, 0, 4.1)) - camera.location).to_track_quat('-Z', 'Y').to_euler()
+    scene.collection.objects.link(camera)
+    scene.camera = camera
+
+    def pose(frame):
+        # Unwinding on the -Y side: the drum surface there moves down, a positive turn about +X.
+        angle = drum_angle(frame)
+        weight.location.z = weight_z(frame)
+        drum.rotation_euler.x = big_gear.rotation_euler.x = angle
+        pinion.rotation_euler.x = -GEAR_RATIO * angle
+        top, bottom = rope_ends(frame)
+        for rope in ropes:
+            rope.location.z = (top + bottom) / 2
+            rope.scale.z = top - bottom
+        bpy.context.view_layer.update()
+
+    return scene, pose
+
+
+def main(argv):
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument('output', type=Path)
+    p.add_argument('--samples', type=int, nargs='+', default=[32, 128])
+    p.add_argument('--no-denoise', action='store_true')
+    a = p.parse_args(argv)
+    if any(n < 1 for n in a.samples):
+        p.error('samples must be positive')
+    import bpy
+    scene, pose = build(bpy)
+    scene.render.engine = 'CYCLES'
+    scene.cycles.device = 'CPU'
+    scene.cycles.use_adaptive_sampling = False      # so the sample count is what was measured
+    scene.cycles.seed = 0
+    scene.cycles.use_denoising = not a.no_denoise
+    if not a.no_denoise:
+        scene.cycles.denoiser = 'OPENIMAGEDENOISE'
+    scene.render.resolution_x, scene.render.resolution_y = WIDTH, HEIGHT
+    scene.render.resolution_percentage = 100
+    scene.render.fps = FPS
+    scene.render.image_settings.file_format = 'PNG'
+    a.output.mkdir(parents=True, exist_ok=True)
+    rows = []
+    for samples in a.samples:
+        scene.cycles.samples = samples
+        for frame in TEST_FRAMES:
+            pose(frame)
+            path = (a.output / f'g01_f{frame:03}_s{samples}.png').resolve()
+            scene.render.filepath = str(path)
+            start = time.perf_counter()
+            bpy.ops.render.render(write_still=True)
+            seconds = round(time.perf_counter() - start, 2)
+            rows.append({'frame': frame, 'samples': samples, 'seconds': seconds, 'file': path.name,
+                         'sha256': hashlib.sha256(path.read_bytes()).hexdigest()})
+            print(f'frame {frame} samples {samples}: {seconds} s', flush=True)
+    report = {'blender': bpy.app.version_string, 'engine': 'CYCLES', 'device': 'CPU',
+              'denoiser': None if a.no_denoise else 'OPENIMAGEDENOISE', 'width': WIDTH, 'height': HEIGHT,
+              'fps': FPS, 'cycle_frames': FRAMES, 'renders': rows, 'publication_ready': False,
+              'assets': [], 'license': 'Original procedural scene; no external models, textures or HDRIs.'}
+    (a.output / 'frames.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
+
+
+if __name__ == '__main__':
+    main(sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else sys.argv[1:])
