@@ -13,9 +13,11 @@ import hashlib
 import json
 import math
 import shutil
+import struct
 import sys
 import tempfile
 import time
+import zlib
 from pathlib import Path
 
 FPS, FRAMES = 24, 120
@@ -54,10 +56,29 @@ def sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def image_sha256(path):
+    """Hash of a PNG's size and pixel data only; None if it is damaged.
+
+    Some storage adds metadata chunks to PNG files, which changes the file hash but not the image.
+    """
+    data, digest, i = Path(path).read_bytes(), hashlib.sha256(), 8
+    while data[:8] == b'\x89PNG\r\n\x1a\n' and i + 12 <= len(data):
+        length, kind = struct.unpack('>I4s', data[i:i + 8])
+        body = data[i + 8:i + 8 + length]
+        if data[i + 8 + length:i + 12 + length] != struct.pack('>I', zlib.crc32(kind + body)):
+            return None
+        if kind in (b'IHDR', b'IDAT'):
+            digest.update(body)
+        if kind == b'IEND':
+            return digest.hexdigest()
+        i += 12 + length
+    return None
+
+
 def pending(rows, output, frames, samples):
-    """Frames still to render: a frame counts as done only if its file matches the recorded hash."""
+    """Frames still to render: a frame counts as done only if its image matches the recorded hash."""
     done = {r['frame'] for r in rows if r['samples'] == samples and (output / r['file']).is_file()
-            and sha256(output / r['file']) == r['sha256']}
+            and image_sha256(output / r['file']) == r['image_sha256']}
     return [f for f in frames if f not in done]
 
 
@@ -274,10 +295,11 @@ def main(argv):
                 start = time.perf_counter()
                 bpy.ops.render.render(write_still=True)
                 seconds = round(time.perf_counter() - start, 2)
-                digest = sha256(still)
+                digest = image_sha256(still)
                 shutil.copyfile(still, path)
             rows = [r for r in rows if (r['frame'], r['samples']) != (frame, samples)]
-            rows.append({'frame': frame, 'samples': samples, 'seconds': seconds, 'file': path.name, 'sha256': digest})
+            rows.append({'frame': frame, 'samples': samples, 'seconds': seconds, 'file': path.name,
+                         'image_sha256': digest})
             write_json(log, {**report, 'renders': rows})
             print(f'frame {frame} samples {samples}: {seconds} s', flush=True)
 
