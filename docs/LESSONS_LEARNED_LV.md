@@ -46,3 +46,6 @@ PR #4 un main neatkarīgi pievienoja python-ci.yml. Konflikta dēļ nebija jauna
 
 ## 2026-12-23 — OR-024 (issue #22)
 - OR-024 INCIDENT. Atsākot 3D renderēšanu, skripts jau gatavus kadrus uzskatīja par bojātiem un piecus renderēja vēlreiz. Cēlonis: failu glabātuve katram PNG pievieno izcelsmes metadatu bloku `caBX`, tāpēc mainās faila SHA-256, bet ne attēls. Labojums: kadru pārbauda pēc attēla datiem, nevis visa faila; regresija `test_resume_repeats_missing_and_damaged_frames`. Visu 120 kadru attēli pārbaudīti un ir neskarti. Pievienotos metadatus neizņemt.
+
+## 2026-12-24 — OR-025 (PR #26)
+- OR-025 INCIDENT, atrasts Codex pārbaudē pirms apvienošanas. `g01_frame_test.py --frames` pilna klipa mapē pārrakstīja `frames.json`, tāpēc nākamā `--animation` palaišana būtu no jauna renderējusi 117 gatavus kadrus. Cēlonis: esošo sarakstu ielasīja tikai ar `--animation`, un tests pārbaudīja `pending()`, nevis `main()`. Labojums: sarakstu ielasa un pārbauda vienmēr; regresija `test_selected_frames_keep_the_record_of_a_full_render` pirms labojuma krita. Profilakse: jaunu režīmu pārbaudīt caur `main()` mapē, kur jau ir rezultāti.

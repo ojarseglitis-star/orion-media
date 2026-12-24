@@ -1,14 +1,27 @@
 """Motion of the G01 scene without Blender: taut ropes, no slip, no collisions."""
+import json
 import math
 import struct
 import sys
 import tempfile
 import unittest
 import zlib
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'blender'))
 import g01_frame_test as g
+
+
+def chunk(kind, body):
+    return struct.pack('>I', len(body)) + kind + body + struct.pack('>I', zlib.crc32(kind + body))
+
+
+def png(pixel, extra=b''):
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, 0, 0, 0, 0)) + extra
+            + chunk(b'IDAT', zlib.compress(bytes([0, pixel]))) + chunk(b'IEND', b''))
 
 
 class MotionTest(unittest.TestCase):
@@ -67,13 +80,6 @@ class MotionTest(unittest.TestCase):
         self.assertTrue(turns[0] < turns[1] < turns[2])
 
     def test_resume_repeats_missing_and_damaged_frames(self):
-        def chunk(kind, body):
-            return struct.pack('>I', len(body)) + kind + body + struct.pack('>I', zlib.crc32(kind + body))
-
-        def png(pixel, extra=b''):
-            return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, 0, 0, 0, 0)) + extra
-                    + chunk(b'IDAT', zlib.compress(bytes([0, pixel]))) + chunk(b'IEND', b''))
-
         with tempfile.TemporaryDirectory() as tmp:
             out, rows = Path(tmp), []
             for frame in range(5):
@@ -86,6 +92,31 @@ class MotionTest(unittest.TestCase):
             (out / '3.png').write_bytes(png(9))                                          # another image
             self.assertEqual(g.pending(rows, out, range(6), 32), [1, 2, 3, 5])
             self.assertEqual(g.pending(rows, out, range(3), 64), [0, 1, 2])
+
+    def test_selected_frames_keep_the_record_of_a_full_render(self):
+        bpy, scene, posed = mock.MagicMock(), mock.MagicMock(), []
+        bpy.app.version_string = 'test'
+        bpy.ops.render.render.side_effect = lambda **_: Path(scene.render.filepath).write_bytes(png(posed[-1]))
+
+        def run(*args):
+            posed.clear()
+            with mock.patch.dict(sys.modules, bpy=bpy), mock.patch.object(g, 'build', lambda _: (scene, posed.append)), \
+                    redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+                g.main([tmp, *args])
+            return list(posed)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            def recorded():
+                return sorted(r['frame'] for r in json.loads((Path(tmp) / 'frames.json').read_text())['renders'])
+
+            self.assertEqual(run('--samples', '32', '--animation'), list(range(g.FRAMES)))
+            (Path(tmp) / 'g01_f059_s32.png').unlink()
+            self.assertEqual(run('--samples', '32', '--frames', '58', '59', '60'), [59])
+            self.assertEqual(recorded(), list(range(g.FRAMES)))
+            self.assertEqual(run('--samples', '32', '--animation'), [])
+            with self.assertRaises(SystemExit):       # other settings must not replace the record either
+                run('--samples', '32', '--scale', '50', '--frames', '58')
+            self.assertEqual(recorded(), list(range(g.FRAMES)))
 
 
 if __name__ == '__main__':

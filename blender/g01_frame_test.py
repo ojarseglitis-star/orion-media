@@ -4,7 +4,7 @@
     python blender/g01_frame_test.py OUT --samples 32 128        # Python 3.11 with bpy 4.5.18
 
     ... OUT --samples 32 --animation        # all 120 frames; run again to resume
-    ... OUT --samples 32 --frames 58 59 60  # only these frames
+    ... OUT --samples 32 --frames 58 59 60  # only these frames, if not done yet
 
 Writes PNG stills and frames.json (times, samples, versions, hashes, licences).
 No downloads, no external assets. Nothing is published.
@@ -399,7 +399,7 @@ def main(argv):
               'license': 'Original procedural scene; no external models, textures or HDRIs.'}
     log = a.output / 'frames.json'
     rows = []
-    if a.animation and log.exists():
+    if log.exists():
         old = json.loads(log.read_text(encoding='utf-8'))
         rows = old.pop('renders')
         if old != report:
