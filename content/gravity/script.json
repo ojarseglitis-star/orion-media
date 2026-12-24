@@ -1,0 +1,36 @@
+{
+  "title": "How to Store Energy by Lifting a Weight",
+  "description": "How gravity energy storage works. The 420-tonne tower is an illustrative model, not a real plant; its figures are ideal values before losses. The narrator's voice is AI-generated (Supertonic 3).",
+  "sources": [
+    "https://www.energy.gov/cmei/water/pumped-storage-hydropower",
+    "https://www.hydropower.org/news/year-of-the-water-battery-global-pumped-storage-capacity-surpasses-200-gw"
+  ],
+  "voice": {
+    "model": "supertonic-3",
+    "style": "F1",
+    "language": "en",
+    "steps": 16,
+    "speed": 1.0,
+    "seed": 7
+  },
+  "fade_out": 30,
+  "notice_scene": "close",
+  "scenes": [
+    {"id": "hook", "sentences": ["The sun sets. The wind drops.", "Yet the lights stay on.", "What if that power came from a falling weight?"], "visual": "Dusk over the tower; lights come on in the distance.", "shot": {"renderer": "gravity_film"}},
+    {"id": "charge", "sentences": ["A gravity battery is simple.", "When there is spare electricity, motors lift a heavy mass.", "As long as it stays up there, the energy stays with it."], "visual": "The block rises in the shaft and stops at the top.", "shot": {"renderer": "gravity_film"}, "transition": {"type": "fade", "frames": 24}},
+    {"id": "discharge", "sentences": ["When demand rises, the mass comes down.", "Its cables turn a drum, and the drum drives a generator."], "visual": "Sheaves turning, cables running to the drum, generator hall.", "shot": {"renderer": "gravity_film"}},
+    {"id": "power", "sentences": ["This block weighs four hundred and twenty tonnes.", "Sinking at just two metres per second, it delivers about eight megawatts."], "visual": "View from under the descending block; people nearby for scale.", "shot": {"renderer": "gravity_film"}},
+    {"id": "catch", "sentences": ["But here is the catch.", "A thirty metre drop is over in about fifteen seconds.", "That is about thirty-four kilowatt hours, before losses."], "visual": "The block reaches the bottom and stops; dust settles; the drum slows.", "shot": {"renderer": "gravity_film"}},
+    {"id": "scale", "sentences": ["So real plants need far more mass, or far more height.", "That is why most of them lift water.", "Pumped storage worldwide has now passed two hundred gigawatts."], "visual": "Two reservoirs at different heights, seen from the air.", "shot": {"renderer": "gravity_film"}, "transition": {"type": "fade", "frames": 30}},
+    {"id": "close", "sentences": ["Gravity never switches off.", "The challenge is building big enough to use it."], "visual": "Slow pull back from the tower at night; end card with the AI voice notice.", "shot": {"renderer": "gravity_film"}, "transition": {"type": "fade", "frames": 30}}
+  ],
+  "facts": [
+    {"scene": "power", "sentence": 1, "calc": "5*5*7*2400/1000", "note": "own illustrative model: concrete block 5 x 5 x 7 m, 2400 kg per cubic metre, in tonnes"},
+    {"scene": "power", "sentence": 2, "calc": "2", "note": "own illustrative model: chosen speed in metres per second"},
+    {"scene": "power", "sentence": 2, "calc": "420000*9.81*2/1000000", "note": "m*g*v for that block at 2 m/s, in megawatts, before losses"},
+    {"scene": "catch", "sentence": 2, "calc": "30", "note": "own illustrative model: chosen drop in metres"},
+    {"scene": "catch", "sentence": 2, "calc": "30/2", "note": "30 m at 2 m/s, in seconds"},
+    {"scene": "catch", "sentence": 3, "calc": "420000*9.81*30/3600000", "note": "m*g*h for that block and drop, in kilowatt hours, before losses"},
+    {"scene": "scale", "sentence": 3, "source": "https://www.hydropower.org/news/year-of-the-water-battery-global-pumped-storage-capacity-surpasses-200-gw", "quote": "Global pumped storage capacity has now surpassed 200 GW"}
+  ]
+}

@@ -5,3 +5,5 @@ output/
 .env.*
 *.mp4
 *.wav
+content/*/work/
+content/*/export/
