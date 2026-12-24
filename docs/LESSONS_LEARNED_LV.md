@@ -49,3 +49,7 @@ PR #4 un main neatkarīgi pievienoja python-ci.yml. Konflikta dēļ nebija jauna
 
 ## 2026-12-24 — OR-025 (PR #26)
 - OR-025 INCIDENT, atrasts Codex pārbaudē pirms apvienošanas. `g01_frame_test.py --frames` pilna klipa mapē pārrakstīja `frames.json`, tāpēc nākamā `--animation` palaišana būtu no jauna renderējusi 117 gatavus kadrus. Cēlonis: esošo sarakstu ielasīja tikai ar `--animation`, un tests pārbaudīja `pending()`, nevis `main()`. Labojums: sarakstu ielasa un pārbauda vienmēr; regresija `test_selected_frames_keep_the_record_of_a_full_render` pirms labojuma krita. Profilakse: jaunu režīmu pārbaudīt caur `main()` mapē, kur jau ir rezultāti.
+
+## 2026-12-24 — OR-026 un OR-027 (issue #22)
+- OR-026 INCIDENT, izlabots. Filmas renderēšana apstājās, jo kadru rezerves kopijas (ap 10 GB) piepildīja koplietojamo mapi (`errno 28`, lai gan `df` rādīja brīvu vietu) un kopēšanas kļūda apturēja visu darbu. Gatavie kadri nezuda. Profilakse: `make_clip.py` rezerves kopijas neveido; kopēšanu veic atsevišķi, un tās kļūda nedrīkst apturēt renderēšanu.
+- OR-027 INCIDENT, izlabots pirms commit. `make_clip.py` visi CI testi bija zaļi, bet īstā palaišana krita, jo `OpenEXR.File` nepieņem `Path`. Cēlonis: testi aizvieto `post.py`. Regresija `test_encoder_reads_real_frames` failā `check_scene.py` (vajag `bpy`, CI to nepalaiž). Profilakse: ja CI testi aizvieto renderētāju, pirms PR vismaz vienu klipu izveidot ar īsto.
