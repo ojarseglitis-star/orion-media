@@ -30,7 +30,7 @@ Ainu garums un kustība atbilst apstiprinātajam diktora tekstam. Citam garumam 
 |---|---|---|---|
 | `preview` | 960×540 | 6 | 6–8 s |
 | `production` | 1920×1080 | 8 | 20–50 s |
-| `cinematic` | 1920×1080 | līdz 256 | vēl nav mērīts |
+| `cinematic` | 1920×1080 | līdz 256 | 198 s (izmērīts viens kadrs) |
 
 Visa filma `production` režīmā (1860 kadri) prasīja 16,5 h. Uz īpašnieka datora un uz Windows laiks nav mērīts.
 
