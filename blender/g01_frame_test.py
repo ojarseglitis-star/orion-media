@@ -29,7 +29,11 @@ ROPE_RADIUS = 0.035
 ROPE_X = (-0.7, 0.7)                    # two ropes, one near each end of the drum
 WEIGHT_SIZE = (2.2, 1.6, 1.6)
 TOP_Z, BOTTOM_Z = 5.0, 1.4              # centre of the weight
-GEAR_RATIO = 3.0                        # generator turns per drum turn
+GEAR_MODULE, GEAR_TEETH, PINION_TEETH = 0.05, 36, 12        # pitch radius = module * teeth / 2
+PRESSURE_ANGLE = math.radians(25)       # 12 teeth would be undercut at the usual 20 degrees
+BACKLASH = 0.002                        # tooth thickness taken off at the pitch circle
+GEAR_RATIO = GEAR_TEETH / PINION_TEETH  # generator turns per drum turn
+GEAR_DISTANCE = GEAR_MODULE * (GEAR_TEETH + PINION_TEETH) / 2
 ROPE_PITCH = 2.2 * ROPE_RADIUS          # sideways step of the winding per drum turn
 ROPE_TURNS = 5.25                       # turns on the drum at frame 0
 WIND = math.hypot(DRUM_RADIUS + ROPE_RADIUS, ROPE_PITCH / math.tau)     # rope length per radian of winding
@@ -84,6 +88,30 @@ def rope_y():
     return -(DRUM_RADIUS + ROPE_RADIUS)
 
 
+def gear_outline(teeth, phase=0.0, steps=6):
+    """Counter-clockwise outline of an involute spur gear; with phase 0 a tooth is centred on angle 0."""
+    pitch = GEAR_MODULE * teeth / 2
+    base, tip, root = pitch * math.cos(PRESSURE_ANGLE), pitch + GEAR_MODULE, pitch - 1.25 * GEAR_MODULE
+
+    def involute(angle):
+        return math.tan(angle) - angle
+
+    def half_width(radius):
+        return (math.pi / (2 * teeth) - BACKLASH / (2 * pitch) + involute(PRESSURE_ANGLE)
+                - involute(math.acos(min(base / radius, 1))))
+
+    start = max(base, root)
+    flank = [(start + (tip - start) * i / steps, half_width(start + (tip - start) * i / steps)) for i in range(steps + 1)]
+    if root < base:
+        flank.insert(0, (root, half_width(base)))       # straight down from the base circle to the root
+    points = []
+    for k in range(teeth):
+        centre = phase + k * math.tau / teeth
+        points += [(radius, centre - half) for radius, half in flank]
+        points += [(radius, centre + half) for radius, half in reversed(flank)]
+    return [(radius * math.cos(a), radius * math.sin(a)) for radius, a in points]
+
+
 def sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
@@ -121,7 +149,7 @@ def write_json(path, value):
 
 
 def build(bpy):
-    from mathutils import Vector
+    from mathutils import Matrix, Vector
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
 
@@ -262,26 +290,48 @@ def build(bpy):
             a = k * math.tau / 6
             cylinder('flange bolt', 0.06, 0.16, (x, 0.72 * math.cos(a), 0.72 * math.sin(a)), yellow, parent=drum)
 
-    def gear(name, radius, at, teeth, mat):
-        axis = empty(name + ' axis', at)
-        cylinder(name, radius - 0.04, 0.22, (0, 0, 0), mat, parent=axis)
-        for k in range(teeth):
-            a = k * math.tau / teeth
-            tooth = box(name + ' tooth', (0.22, 0.09, 0.1), (0, radius * math.cos(a), radius * math.sin(a)), mat, axis, 0.01)
-            tooth.rotation_euler = (a + math.pi / 2, 0, 0)
-        cylinder(name + ' mark', radius * 0.12, 0.26, (0, radius * 0.6, 0), yellow, parent=axis)
-        return axis
+    def circle(radius, at=(0, 0), points=64):
+        return [(at[0] + radius * math.cos(k * math.tau / points), at[1] + radius * math.sin(k * math.tau / points))
+                for k in range(points)]
 
-    big, small = 0.9, 0.9 / GEAR_RATIO
-    big_gear = gear('drum gear', big, (3.1, 0, DRUM_Z), 36, steel)
-    pinion = gear('generator pinion', small, (3.1, big + small + 0.02, DRUM_Z), 12, dark)
-    cylinder('generator', 0.55, 1.5, (4.7, big + small + 0.02, DRUM_Z), green, bevel=0.05)
+    def plate(name, outlines, thickness, mat, parent, chamfer=0.006):
+        """Flat part across the X axis; the first outline is the edge, the others are holes."""
+        curve = bpy.data.curves.new(name, 'CURVE')
+        curve.dimensions, curve.fill_mode = '2D', 'BOTH'
+        curve.extrude, curve.bevel_depth, curve.offset = thickness / 2 - chamfer, chamfer, -chamfer
+        for outline in outlines:
+            spline = curve.splines.new('POLY')
+            spline.points.add(len(outline) - 1)
+            for point, (y, z) in zip(spline.points, outline):
+                point.co = (y, z, 0, 1)
+            spline.use_cyclic_u = True
+        curve.materials.append(mat)
+        obj = bpy.data.objects.new(name, curve)
+        obj.rotation_euler = Matrix(((0, 0, 1), (1, 0, 0), (0, 1, 0))).to_euler()      # drawn (x, y) becomes (Y, Z)
+        obj.parent = parent
+        scene.collection.objects.link(obj)
+
+    gear_y = GEAR_DISTANCE
+    big_gear, pinion = empty('drum gear axis', (3.1, 0, DRUM_Z)), empty('generator pinion axis', (3.1, gear_y, DRUM_Z))
+    plate('drum gear rim', [gear_outline(GEAR_TEETH), circle(0.7)], 0.22, steel, big_gear)
+    windows = [circle(0.135, (0.46 * math.cos(a), 0.46 * math.sin(a)), 48) for a in (k * math.tau / 6 for k in range(6))]
+    plate('drum gear web', [circle(0.71), *windows], 0.08, dark, big_gear)
+    cylinder('drum gear hub', 0.24, 0.28, (0, 0, 0), steel, parent=big_gear)
+    for k in range(6):
+        a = (k + 0.5) * math.tau / 6
+        cylinder('drum gear bolt', 0.022, 0.32, (0, 0.18 * math.cos(a), 0.18 * math.sin(a)), dark, parent=big_gear, bevel=0.004)
+    cylinder('drum gear mark', 0.045, 0.24, (0, 0.765, 0), yellow, parent=big_gear)
+    # The pinion lies towards +Y, so it needs a gap at angle pi where the drum gear has a tooth at angle 0.
+    plate('generator pinion', [gear_outline(PINION_TEETH, math.pi / PINION_TEETH)], 0.24, steel, pinion)
+    cylinder('generator pinion hub', 0.17, 0.32, (0, 0, 0), dark, parent=pinion)
+    cylinder('generator pinion mark', 0.03, 0.34, (0, 0.12, 0), yellow, parent=pinion)
+    cylinder('generator', 0.55, 1.5, (4.7, gear_y, DRUM_Z), green, bevel=0.05)
     for k in range(5):
-        cylinder('cooling fin', 0.6, 0.05, (4.2 + 0.25 * k, big + small + 0.02, DRUM_Z), green)
-    cylinder('generator shaft', 0.08, 1.4, (3.6, big + small + 0.02, DRUM_Z), steel)
+        cylinder('cooling fin', 0.6, 0.05, (4.2 + 0.25 * k, gear_y, DRUM_Z), green)
+    cylinder('generator shaft', 0.08, 1.4, (3.6, gear_y, DRUM_Z), steel)
     box('generator base', (1.9, 1.4, 0.2), (4.7, 1.2, 6.3), dark)
     box('generator column', (0.3, 0.3, 6.2), (4.7, 1.2, 3.1), yellow)
-    box('indicator', (0.2, 0.06, 0.2), (4.7, 0.6, 7.3), lamp)
+    box('indicator', (0.2, 0.06, 0.2), (4.7, gear_y - 0.62, 7.3), lamp)
 
     # Weight and ropes. Each rope is one tube whose rings keep their place along the rope, so the strands
     # and painted bands travel around the drum and down with the weight.
