@@ -1,0 +1,4 @@
+# Voice and sound (narrate.py, sound.py). The editorial tools, film.py and cycle.py itself need no packages.
+numpy==2.5.5
+scipy==1.18.1
+supertonic==1.3.1

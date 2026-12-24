@@ -1,6 +1,6 @@
 import json
 import unittest
-from local_ai import draft
+from local_ai import draft, draft_scenes, numbered
 
 DIGEST = "a" * 64
 BRIEF = {"topic": "Gravity batteries", "sources": ["https://example.org/reference"]}
@@ -53,6 +53,52 @@ class DraftTest(unittest.TestCase):
     def test_invalid_source(self):
         with self.assertRaises(ValueError):
             draft({"topic":"x","sources":["file:///secret"]}, MODEL, DIGEST, "license evidence", self.transport)
+
+TEXTS = {BRIEF["sources"][0]: "A lifted weight stores energy for later use. Pumps lift water to a high reservoir.\nThe plant delivers 20 megawatts."}
+
+
+def scene_draft(text, evidence):
+    scene = {"sentences": [{"text": text, "evidence": evidence}], "visual": "A tower", "shot": {"props": ["tank"]}}
+    return {"title": "Lifting", "description": "Draft", "scenes": [scene] * 3}
+
+
+class SceneDraftTest(unittest.TestCase):
+    def run_model(self, *answers, check=None, **result):
+        self.prompts = []
+
+        def fake(path, payload=None, timeout=None):
+            if path == "/api/tags":
+                return {"models": [{"name": MODEL, "digest": DIGEST, "size": 123}]}
+            self.prompts.append(payload["prompt"])
+            return {"done": True, "response": json.dumps(answers[min(len(self.prompts), len(answers)) - 1]), **result}
+        return draft_scenes(BRIEF, MODEL, DIGEST, "license evidence", TEXTS, {"type": "object"}, 24, check, fake)
+
+    def test_evidence_numbers_become_exact_quotes(self):
+        script, problems = self.run_model(scene_draft("Weights store energy.", [1, 99]))
+        self.assertEqual(problems, [])
+        self.assertEqual(script["status"], "unverified_ai_proposal")
+        self.assertEqual([s["id"] for s in script["scenes"]], ["scene_01", "scene_02", "scene_03"])
+        self.assertEqual(len(script["facts"]), 3)       # the invented source sentence 99 is dropped
+        self.assertIn(script["facts"][0]["quote"], TEXTS[BRIEF["sources"][0]])
+
+    def test_problems_go_back_to_the_model(self):
+        def check(script):
+            return ["no evidence for 90"] if "ninety" in script["scenes"][0]["sentences"][0] else []
+        script, problems = self.run_model(scene_draft("It has ninety.", []), scene_draft("It works.", []), check=check)
+        self.assertEqual((problems, len(self.prompts)), ([], 2))
+        self.assertIn("no evidence for 90", self.prompts[1])
+        self.assertEqual(self.run_model(scene_draft("It has ninety.", []), check=check)[1], ["no evidence for 90"])
+        self.assertEqual(len(self.prompts), 3)
+
+    def test_bad_answers(self):
+        for answer, extra in ((scene_draft("See https://x.example", []), {}), ({"title": "x"}, {}), (scene_draft("Fine.", []), {"done_reason": "length"})):
+            with self.subTest(answer), self.assertRaises(ValueError):
+                self.run_model(answer, **extra)
+
+    def test_excerpt_has_a_limit(self):
+        lines = numbered({"https://a.example": "This sentence is about gravity and storage systems. " * 500}, "Gravity", 1000)
+        self.assertLessEqual(sum(len(s) for _, s in lines), 1000)
+
 
 if __name__ == "__main__":
     unittest.main()

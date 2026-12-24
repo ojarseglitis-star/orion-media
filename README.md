@@ -23,6 +23,7 @@ python -m unittest discover -s tests -v
 - Without narration the video is a **silent preview** (red badge on every frame, `status: silent_preview`).
 - `publication_ready` is always `false`. Editorial approval, licensed voice and synthetic-media disclosure review are required before any publication.
 - `film.py` assembles finished local clips (e.g. Blender renders) into a 1920x1080 or vertical draft of 5–90 s, with SHA-256, source and licence required per clip: [docs/FILM_LV.md](docs/FILM_LV.md).
+- `cycle.py` runs the whole cycle from a topic to a checked draft film: research, script, fact check, voice, sound, 3D scenes, assembly, quality check, export: [docs/RAZOSANAS_CIKLS_LV.md](docs/RAZOSANAS_CIKLS_LV.md).
 - FFmpeg setup on Windows: [docs/WINDOWS_FFMPEG.md](docs/WINDOWS_FFMPEG.md). End-to-end tests are skipped if FFmpeg is absent.
 
 Read AGENTS.md and TASK-001.md before development. Never merge or publish without Ojārs's approval.
