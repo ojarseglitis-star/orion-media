@@ -34,6 +34,36 @@ python film.py filma.json output --mode production --narration balss.wav --narra
 - `assets` uzskaita klipā izmantotos HDRI, materiālus un modeļus. Ja tādu nav, raksti `[]`. Bez avota un licences video netiek veidots.
 - Kopējais ilgums ir 5–90 s, viena aina 1–60 s.
 
+## Pārejas, subtitri un balss
+Visi šie lauki nav obligāti, izņemot `voice`, ja izmanto `--narration`.
+
+```json
+{
+  "language": "eng",
+  "fade_out": 30,
+  "voice": {"ai_generated": true, "notice_in_scene": 7},
+  "scenes": [
+    {
+      "seconds": 8,
+      "voice": "First sentence. Second sentence.",
+      "transition": {"type": "fade", "frames": 24},
+      "sentences": [
+        {"text": "First sentence.", "start": 0.6, "end": 2.6},
+        {"text": "Second sentence.", "start": 3.1, "end": 4.2}
+      ]
+    }
+  ]
+}
+```
+- `transition` nosaka, kā aina sākas. Bez tā ir tiešs griezums. Kadru skaits ir pāra skaitlis no 2 līdz vienai sekundei.
+  - `fade`: caur melnu, puse pirms griezuma un puse pēc tā. Pirmajā ainā viss kadru skaits ir iegaismošana. Papildu kadrus nevajag.
+  - `crossfade`: iepriekšējā aina pārplūst jaunajā. Iepriekšējam klipam vajag tikpat daudz kadru pēc savas ainas beigām, citādi video netiek veidots.
+- Neviena pāreja nemaina ainu sākuma laikus, tāpēc balss un skaņa paliek sinhronas.
+- `fade_out` ir aptumšošana filmas beigās, kadros.
+- `sentences` satur teikumu laikus sekundēs no filmas sākuma. Tiem jābūt visām ainām, secīgiem, savas ainas robežās, un kopā tiem jāsakrīt ar `voice`. No tiem top `captions.srt` un subtitru celiņš, ko skatītājs var ieslēgt atskaņotājā. Attēlā teksts netiek iededzināts.
+- `language` ir subtitru valodas trīs burtu kods.
+- `voice.ai_generated` jānorāda, ja ir balss celiņš. Ja balss ir MI ģenerēta, `notice_in_scene` ir tās ainas numurs, kurā skatītājs redz norādi par to. Programma attēlu nepārbauda, tāpēc norāde jāapskata pašam.
+
 ## Profili un režīmi
 
 | Profils | Izvade |
@@ -54,7 +84,7 @@ Režīms nosaka salikšanas un kodēšanas kvalitāti. 3D attēla kvalitāti (pa
 MP4 vai MOV, nemainīgs profila kadru skaits sekundē, BT.709 vai sRGB, vai bez krāsu atzīmes, bez rindpārleces. Klipam jābūt vismaz tik garam kā ainai; lieko beigu daļu nogriež un manifestā ieraksta abus kadru skaitus. Klipa skaņu neizmanto.
 
 ## Ko tas vēl nedara
-- Pārejas, krāsu korekcija, mūzika un skaņas efekti.
-- Subtitri nav iededzināti; `captions.srt` seko ainu, nevis runas laikiem.
+- Krāsu korekcija. Mūzika un efekti jāiemiksē balss WAV failā.
+- Teikumu laikus nenosaka pati; tie jāņem no balss ģenerēšanas. Bez `sentences` subtitri seko ainu, nevis runas laikiem.
 - Attēlā nav uzraksta DRAFT. Melnraksta statuss ir tikai `render.json`, kur `publication_ready` vienmēr ir `false`.
 - Pārtrauktu salikšanu sāk no jauna. Garo darbu, 3D kadru renderēšanu, atsāk Blender pusē ar numurētiem kadriem.

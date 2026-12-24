@@ -74,6 +74,56 @@ class DocumentTest(unittest.TestCase):
                 film.validate_film(data)
 
 
+class TimingTest(unittest.TestCase):
+    def spoken(self):
+        data = document()
+        data['scenes'][0].update(voice='One. Two.', sentences=[{'text': 'One.', 'start': 0.5, 'end': 1.25},
+                                                               {'text': 'Two.', 'start': 1.25, 'end': 3}])
+        data['scenes'][1].update(voice='Three.', sentences=[{'text': 'Three.', 'start': 3.1, 'end': 5.0004}])
+        return data
+
+    def test_sentence_captions(self):
+        scenes = film.validate_film(self.spoken())[0]
+        self.assertEqual(film.sentence_srt(scenes),
+                         '1\n00:00:00,500 --> 00:00:01,250\nOne.\n\n2\n00:00:01,250 --> 00:00:03,000\nTwo.\n\n'
+                         '3\n00:00:03,100 --> 00:00:05,000\nThree.\n')
+
+    def test_bad_sentences_are_rejected(self):
+        for scene_no, number, change in ((0, 0, {'text': 'Other.'}), (0, 1, {'start': 1.0}), (0, 1, {'end': 3.1}),
+                                         (1, 0, {'start': 2.9}), (0, 0, {'end': 0.5}), (0, 0, {'start': '0'}),
+                                         (0, 0, {'start': -1}), (0, 0, {'start': float('nan')}), (0, 0, {'text': None})):
+            data = self.spoken()
+            data['scenes'][scene_no]['sentences'][number].update(change)
+            with self.subTest(change), self.assertRaisesRegex(ValueError, f'Scene {scene_no + 1}'):
+                film.validate_film(data)
+        for value in ([], None):
+            data = self.spoken()
+            data['scenes'][1]['sentences'] = value
+            with self.subTest(value), self.assertRaisesRegex(ValueError, 'Scene 2'):
+                film.validate_film(data)
+
+    def test_bad_transitions_are_rejected(self):
+        for move in ('fade', {'type': 'wipe', 'frames': 10}, {'type': 'fade'}, {'type': 'fade', 'frames': 11},
+                     {'type': 'fade', 'frames': 0}, {'type': 'fade', 'frames': 32}, {'type': 'fade', 'frames': 10.0}):
+            data = document()
+            data['scenes'][1]['transition'] = move
+            with self.subTest(move), self.assertRaisesRegex(ValueError, 'Scene 2'):
+                film.validate_film(data)
+        data = document()
+        data['scenes'][0]['transition'] = {'type': 'crossfade', 'frames': 10}
+        with self.assertRaisesRegex(ValueError, 'Scene 1'):
+            film.validate_film(data)
+
+    def test_other_film_fields(self):
+        for change in ({'fade_out': 31}, {'fade_out': True}, {'language': 'en'}, {'language': 5}, {'voice': 'AI'},
+                       {'voice': {'ai_generated': 'yes'}}, {'voice': {'ai_generated': True}},
+                       {'voice': {'ai_generated': True, 'notice_in_scene': 3}}):
+            with self.subTest(change), self.assertRaises(ValueError):
+                film.validate_film({**document(), **change})
+        film.validate_film({**document(), 'fade_out': 30, 'language': 'eng',
+                            'voice': {'ai_generated': True, 'notice_in_scene': 2}})
+
+
 class ClipPathTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -118,6 +168,11 @@ class ClipProbeTest(unittest.TestCase):
         with self.assertRaisesRegex(render.RenderError, 'only preview'):
             film.check_clip(small, 3, self.profile, False)
 
+    def test_crossfade_needs_frames_after_the_scene(self):
+        self.assertEqual(film.check_clip(clip_probe(nb_frames='102'), 3, self.profile, False, 12)['frames_used'], 102)
+        with self.assertRaisesRegex(render.RenderError, 'needs 102 .12 of them'):
+            film.check_clip(clip_probe(nb_frames='101'), 3, self.profile, False, 12)
+
     def test_unfit_clips_are_rejected(self):
         for change in ({'nb_frames': '89'}, {'nb_frames': None}, {'avg_frame_rate': '24/1'},
                        {'r_frame_rate': '60/1'}, {'width': 1080, 'height': 1920}, {'width': None},
@@ -161,7 +216,11 @@ class FilmEndToEndTest(unittest.TestCase):
         return 'red' if raw[0] > 200 > raw[2] else 'blue' if raw[2] > 200 > raw[0] else raw
 
     def test_narrated_production_film(self):
-        m = film.produce(self.data('red.mp4', 'blue.mp4'), self.media, self.out, 'production',
+        data = self.data('red.mp4', 'blue.mp4')
+        with self.assertRaisesRegex(ValueError, 'AI-generated'):
+            film.produce(data, self.media, self.out, 'production', self.media / 'voice.wav', 'Synthetic test tone')
+        data['voice'] = {'ai_generated': False}
+        m = film.produce(data, self.media, self.out, 'production',
                          self.media / 'voice.wav', 'Synthetic test tone')
         info = render.probe(shutil.which('ffprobe'), self.out / 'video.mp4')
         render.validate_probe(info, 6, True, 1920, 1080, 30)
@@ -179,6 +238,43 @@ class FilmEndToEndTest(unittest.TestCase):
         again = film.produce(data, self.media, self.out.with_name('again'))
         self.assertEqual((first['width'], first['status']), (1920, 'silent_preview'))
         self.assertEqual(first['video_sha256'], again['video_sha256'])
+
+    def test_transitions_keep_every_frame_in_place(self):
+        # The brightness of each clip counts its frames, so every output frame shows which input frame it holds.
+        for name, start, frames in (('up.mp4', 40, 102), ('down.mp4', 235, 90), ('last.mp4', 100, 90)):
+            sign = '-' if name == 'down.mp4' else '+'
+            subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=black:s=192x108:r=30',
+                            '-frames:v', str(frames), '-vf', f'geq=lum={start}{sign}N:cb=128:cr=128,format=yuv420p',
+                            '-c:v', 'libx264', '-qp', '0', '-preset', 'ultrafast', str(self.media / name)], check=True)
+        data = self.data('up.mp4', 'down.mp4', 'last.mp4')
+        data['scenes'][0]['transition'] = {'type': 'fade', 'frames': 10}
+        data['scenes'][1]['transition'] = {'type': 'crossfade', 'frames': 12}
+        data['scenes'][2]['transition'] = {'type': 'fade', 'frames': 20}
+        data['fade_out'] = 10
+        for i, scene_ in enumerate(data['scenes']):
+            scene_['sentences'] = [{'text': scene_['voice'], 'start': 3 * i + 0.5, 'end': 3 * i + 2.75}]
+        data['language'] = 'eng'
+        # Nearly lossless, so that brightness steps of 1 survive.
+        with mock.patch.dict(film.MODES, preview=('ultrafast', 1, True)):
+            manifest = film.produce(data, self.media, self.out)
+        self.assertEqual([s['frames_used'] for s in manifest['scenes']], [102, 90, 90])
+        video = str(self.out / 'video.mp4')
+        raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', video, '-map', '0:v', '-vf', 'crop=2:2:960:540',
+                              '-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-'], capture_output=True, check=True).stdout
+        luma = raw[::6]         # 4 brightness and 2 colour bytes per frame
+        self.assertEqual(len(luma), 270)
+        expected = {0: 16, 15: 55, 89: 129,                         # fade in, then scene 1 up to its last frame
+                    90: 130, 96: (136 + 229) / 2, 102: 223,         # crossfade: both clips keep moving
+                    165: 160, 180: 16, 195: 115,                    # through black around the second cut
+                    255: 175, 269: 16 + (189 - 16) / 10}            # fade out ends one step above black
+        for frame, value in expected.items():
+            with self.subTest(frame=frame):
+                self.assertAlmostEqual(luma[frame], value, delta=2)
+        track = subprocess.run(['ffmpeg', '-v', 'error', '-i', video, '-map', '0:s', '-f', 'srt', '-'],
+                               capture_output=True, check=True).stdout.decode().replace('\r', '')
+        self.assertIn('00:00:06,500 --> 00:00:08,750', track)
+        self.assertEqual(track.strip(), (self.out / 'captions.srt').read_text(encoding='utf-8').strip())
+        self.assertEqual(load_preview(self.out)[1], manifest['video_sha256'])
 
     def test_bad_input_keeps_previous_package(self):
         self.out.mkdir()
