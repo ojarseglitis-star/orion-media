@@ -41,6 +41,6 @@ Mapē ieliek `brief.json`:
 
 ## Robežas
 - Sagataves ir vienkāršākas par gravitācijas filmas ainām, un to ir 12, galvenokārt par enerģiju un mašīnām. Citai tēmai jāpievieno savi objekti (`objects`) vai jauna sagatave.
-- `content/gravity` renderēšanai vajag `blender/gravity_film` (PR 27). Ar `--clips` tas nav vajadzīgs.
+- `content/gravity` ainas renderē `blender/gravity_film` ([apraksts](GRAVITY_FILM_LV.md)). Ar `--clips` renderēt nevajag.
 - Neliela modeļa teksts ir melnraksts, ko pirms filmēšanas jāpārlasa.
 - Pārbaudīts tikai Linux vidē, Windows nav.
