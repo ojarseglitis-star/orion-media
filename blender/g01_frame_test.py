@@ -4,6 +4,7 @@
     python blender/g01_frame_test.py OUT --samples 32 128        # Python 3.11 with bpy 4.5.18
 
     ... OUT --samples 32 --animation        # all 120 frames; run again to resume
+    ... OUT --samples 32 --frames 58 59 60  # only these frames, if not done yet
 
 Writes PNG stills and frames.json (times, samples, versions, hashes, licences).
 No downloads, no external assets. Nothing is published.
@@ -29,6 +30,10 @@ ROPE_X = (-0.7, 0.7)                    # two ropes, one near each end of the dr
 WEIGHT_SIZE = (2.2, 1.6, 1.6)
 TOP_Z, BOTTOM_Z = 5.0, 1.4              # centre of the weight
 GEAR_RATIO = 3.0                        # generator turns per drum turn
+ROPE_PITCH = 2.2 * ROPE_RADIUS          # sideways step of the winding per drum turn
+ROPE_TURNS = 5.25                       # turns on the drum at frame 0
+WIND = math.hypot(DRUM_RADIUS + ROPE_RADIUS, ROPE_PITCH / math.tau)     # rope length per radian of winding
+MARK_EVERY, MARK_LENGTH = 0.5, 0.12     # painted bands on the rope, measured from the weight
 
 
 def weight_z(frame):
@@ -37,18 +42,45 @@ def weight_z(frame):
     return TOP_Z + (BOTTOM_Z - TOP_Z) * u * u * (3 - 2 * u)
 
 
+def rope_shift(angle):
+    """Outward distance from the lug to the point where the rope leaves the drum; centred over the cycle."""
+    full = (TOP_Z - BOTTOM_Z) / WIND
+    return ROPE_PITCH * (angle - full / 2) / math.tau
+
+
+def hanging_length(frame, angle):
+    """Straight rope from the drum to the top of the weight."""
+    return math.hypot(DRUM_Z - weight_z(frame) - WEIGHT_SIZE[2] / 2, rope_shift(angle))
+
+
 def drum_angle(frame):
-    """Radians unwound. The rope centre line leaves the drum at DRUM_RADIUS + ROPE_RADIUS."""
-    return (TOP_Z - weight_z(frame)) / (DRUM_RADIUS + ROPE_RADIUS)
+    """Radians unwound, so that the rope neither stretches nor slips on the drum."""
+    angle = 0.0
+    for _ in range(8):      # the sideways shift changes the length by under 1 mm, so this converges at once
+        angle = (hanging_length(frame, angle) - hanging_length(0, 0.0)) / WIND
+    return angle
 
 
-def rope_ends(frame):
-    """(z_top, z_bottom) of the straight rope: tangent point on the drum to the weight's top."""
-    return DRUM_Z, weight_z(frame) + WEIGHT_SIZE[2] / 2
+def rope_length():
+    return ROPE_TURNS * math.tau * WIND + hanging_length(0, 0.0)
+
+
+def rope_point(s, frame, x):
+    """Centre of the rope at length s from its clamp on the drum. x is the lug; the clamp is on the outer side."""
+    angle = drum_angle(frame)
+    out = math.copysign(1, x)
+    on_drum = rope_length() - hanging_length(frame, angle)
+    if s <= on_drum:
+        a = (on_drum - s) / WIND        # back from the tangent point, up over the drum
+        r = DRUM_RADIUS + ROPE_RADIUS
+        return x + out * (rope_shift(angle) + ROPE_PITCH * a / math.tau), -r * math.cos(a), DRUM_Z + r * math.sin(a)
+    u = (s - on_drum) / hanging_length(frame, angle)
+    bottom = weight_z(frame) + WEIGHT_SIZE[2] / 2
+    return x + out * rope_shift(angle) * (1 - u), rope_y(), DRUM_Z + (bottom - DRUM_Z) * u
 
 
 def rope_y():
-    """The weight hangs directly under the tangent point, so the ropes stay vertical."""
+    """The weight hangs directly under the tangent point, so the ropes hang straight down in this axis."""
     return -(DRUM_RADIUS + ROPE_RADIUS)
 
 
@@ -105,17 +137,75 @@ def build(bpy):
             s['Emission Strength'].default_value = emission
         return m
 
-    concrete = material('concrete', (0.22, 0.22, 0.21), 0, 0.85)
-    nodes, links = concrete.node_tree.nodes, concrete.node_tree.links      # subtle surface relief
-    noise, bump = nodes.new('ShaderNodeTexNoise'), nodes.new('ShaderNodeBump')
-    noise.inputs['Scale'].default_value, noise.inputs['Detail'].default_value = 25, 8
-    bump.inputs['Strength'].default_value = 0.8
-    links.new(noise.outputs[0], bump.inputs['Height'])
-    links.new(bump.outputs[0], next(n for n in nodes if n.type == 'BSDF_PRINCIPLED').inputs['Normal'])
+    def concrete_material(name, panel=None):
+        """Cast concrete in metres: stains, grain, air holes and, with panel=(axes, width, height), joints."""
+        m = material(name, (0.22, 0.22, 0.21), 0, 0.85)
+        nodes, link = m.node_tree.nodes, m.node_tree.links.new
+        shader = next(n for n in nodes if n.type == 'BSDF_PRINCIPLED')
+        position = nodes.new('ShaderNodeTexCoord').outputs['Object']
+
+        def ramp(value, low, high, dark, light):
+            n = nodes.new('ShaderNodeMapRange')
+            for key, v in zip(('From Min', 'From Max', 'To Min', 'To Max'), (low, high, dark, light)):
+                n.inputs[key].default_value = v
+            link(value, n.inputs['Value'])
+            return n.outputs['Result']
+
+        def math_node(a, b, operation='MULTIPLY'):
+            n = nodes.new('ShaderNodeMath')
+            n.operation = operation
+            link(a, n.inputs[0])
+            link(b, n.inputs[1])
+            return n.outputs[0]
+
+        def noise(scale, detail):
+            n = nodes.new('ShaderNodeTexNoise')
+            n.inputs['Scale'].default_value, n.inputs['Detail'].default_value = scale, detail
+            link(position, n.inputs['Vector'])
+            return n.outputs[0]
+
+        cells = nodes.new('ShaderNodeTexVoronoi')
+        cells.inputs['Scale'].default_value = 5
+        link(position, cells.inputs['Vector'])
+        holes = math_node(ramp(cells.outputs['Distance'], 0.06, 0.12, 0, 1),      # only in some areas
+                          ramp(noise(1.7, 2), 0.42, 0.52, 1, 0), 'MAXIMUM')
+        grain = noise(14, 6)
+        shade = math_node(ramp(noise(0.9, 5), 0.3, 0.7, 0.6, 1.3), ramp(grain, 0.3, 0.7, 0.8, 1.2))
+        shade = math_node(shade, ramp(holes, 0, 1, 0.45, 1))
+        height = math_node(ramp(grain, 0, 1, 0.6, 1), holes)
+        if panel:
+            axes, width, tall = panel
+            split, flat = nodes.new('ShaderNodeSeparateXYZ'), nodes.new('ShaderNodeCombineXYZ')
+            link(position, split.inputs[0])
+            for i, axis in enumerate(axes):
+                link(split.outputs[axis], flat.inputs[i])
+            joints = nodes.new('ShaderNodeTexBrick')
+            joints.offset = 0
+            for key, v in (('Scale', 1), ('Brick Width', width), ('Row Height', tall), ('Mortar Size', 0.018)):
+                joints.inputs[key].default_value = v
+            link(flat.outputs[0], joints.inputs['Vector'])
+            shade = math_node(shade, ramp(joints.outputs['Fac'], 0, 1, 1, 0.4))
+            height = math_node(height, ramp(joints.outputs['Fac'], 0, 1, 1, 0))
+        tint = nodes.new('ShaderNodeVectorMath')
+        tint.operation = 'SCALE'
+        tint.inputs[0].default_value = (0.22, 0.22, 0.21)
+        link(shade, tint.inputs['Scale'])
+        link(tint.outputs[0], shader.inputs['Base Color'])
+        bump = nodes.new('ShaderNodeBump')
+        bump.inputs['Strength'].default_value, bump.inputs['Distance'].default_value = 1, 0.03
+        link(height, bump.inputs['Height'])
+        link(bump.outputs[0], shader.inputs['Normal'])
+        return m
+
+    concrete = concrete_material('concrete')
+    wall = concrete_material('wall concrete', ('XZ', 2.4, 1.2))
+    ground = concrete_material('floor concrete', ('XY', 4, 4))
     steel = material('steel', (0.45, 0.47, 0.5), 1, 0.35)
     dark = material('dark steel', (0.06, 0.07, 0.08), 1, 0.45)
     yellow = material('safety yellow', (0.8, 0.42, 0.03), 0, 0.5)
     green = material('generator green', (0.03, 0.25, 0.14), 0.2, 0.45)
+    rope_steel = material('rope steel', (0.3, 0.31, 0.33), 1, 0.45)
+    paint = material('rope mark', (0.85, 0.8, 0.7), 0, 0.6)
     lamp = material('indicator', (0.1, 1.0, 0.35), 0, 0.5, 8)
 
     def finish(obj, name, mat, parent=None, bevel=0.0):
@@ -151,8 +241,8 @@ def build(bpy):
         return obj
 
     # Hall and frame
-    box('floor', (60, 40, 0.2), (0, 0, -0.1), concrete, bevel=0)
-    box('back wall', (60, 0.3, 14), (0, 5, 7), concrete, bevel=0)
+    box('floor', (60, 40, 0.2), (0, 0, -0.1), ground, bevel=0)
+    box('back wall', (60, 0.3, 14), (0, 5, 7), wall, bevel=0)
     for x in (-2.6, 2.6):
         for y in (-1.6, 1.0):
             box('column', (0.3, 0.3, 6.4), (x, y, 3.2), yellow)
@@ -193,7 +283,38 @@ def build(bpy):
     box('generator column', (0.3, 0.3, 6.2), (4.7, 1.2, 3.1), yellow)
     box('indicator', (0.2, 0.06, 0.2), (4.7, 0.6, 7.3), lamp)
 
-    # Weight and ropes
+    # Weight and ropes. Each rope is one tube whose rings keep their place along the rope, so the strands
+    # and painted bands travel around the drum and down with the weight.
+    rings, around, strands, lay = 1600, 16, 4, 0.56
+    lengths = [rope_length() * i / (rings - 1) for i in range(rings)]
+
+    def rope(x):
+        faces = [(i * around + k, i * around + (k + 1) % around, (i + 1) * around + (k + 1) % around,
+                  (i + 1) * around + k) for i in range(rings - 1) for k in range(around)]
+        mesh = bpy.data.meshes.new('rope')
+        mesh.from_pydata([(0, 0, 0)] * (rings * around), [], faces)
+        mesh.materials.append(rope_steel)
+        mesh.materials.append(paint)
+        for face in mesh.polygons:
+            face.use_smooth = True
+            face.material_index = int((lengths[-1] - lengths[face.index // around]) % MARK_EVERY < MARK_LENGTH)
+        scene.collection.objects.link(bpy.data.objects.new('rope', mesh))
+        return mesh
+
+    def pose_rope(mesh, x, frame):
+        points = [Vector(rope_point(s, frame, x)) for s in lengths]
+        coords = []
+        for i, (s, point) in enumerate(zip(lengths, points)):
+            along = (points[min(i + 1, rings - 1)] - points[max(i - 1, 0)]).normalized()
+            side = along.cross(Vector((1, 0, 0))).normalized()
+            up = side.cross(along)
+            for k in range(around):
+                a = k * math.tau / around
+                r = ROPE_RADIUS * (0.93 + 0.07 * math.cos(strands * (a - math.tau * s / lay)))
+                coords.extend(point + side * (r * math.cos(a)) + up * (r * math.sin(a)))
+        mesh.vertices.foreach_set('co', coords)
+        mesh.update()
+
     weight = empty('weight centre', (0, rope_y(), TOP_Z))
     box('weight', WEIGHT_SIZE, (0, 0, 0), concrete, weight, 0.06)
     for z in (-0.6, 0.6):
@@ -201,12 +322,10 @@ def build(bpy):
     ropes = []
     for x in ROPE_X:
         box('rope lug', (0.2, 0.2, 0.12), (x, 0, WEIGHT_SIZE[2] / 2), yellow, weight)
-        ropes.append(cylinder('rope', ROPE_RADIUS, 1, (x, rope_y(), 0), steel, 'Z', bevel=0))
-        for k in range(5):
-            bpy.ops.mesh.primitive_torus_add(major_radius=DRUM_RADIUS + ROPE_RADIUS, minor_radius=ROPE_RADIUS,
-                                             major_segments=96, minor_segments=12, rotation=(0, math.pi / 2, 0),
-                                             location=(x + (k - 2) * 2.2 * ROPE_RADIUS, 0, DRUM_Z))
-            finish(bpy.context.object, 'rope winding', steel)
+        ropes.append((x, rope(x)))
+        clamp = Vector(rope_point(0, 0, x)) - drum.location
+        block = box('rope clamp', (0.16, 0.2, 0.09), clamp, yellow, drum)
+        block.rotation_euler.x = math.atan2(clamp.z, clamp.y) - math.pi / 2
 
     def area(name, at, target, size, power, color):
         data = bpy.data.lights.new(name, 'AREA')
@@ -237,10 +356,8 @@ def build(bpy):
         weight.location.z = weight_z(frame)
         drum.rotation_euler.x = big_gear.rotation_euler.x = angle
         pinion.rotation_euler.x = -GEAR_RATIO * angle
-        top, bottom = rope_ends(frame)
-        for rope in ropes:
-            rope.location.z = (top + bottom) / 2
-            rope.scale.z = top - bottom
+        for x, mesh in ropes:
+            pose_rope(mesh, x, frame)
         bpy.context.view_layer.update()
 
     return scene, pose
@@ -252,10 +369,13 @@ def main(argv):
     p.add_argument('--samples', type=int, nargs='+', default=[32, 128])
     p.add_argument('--no-denoise', action='store_true')
     p.add_argument('--animation', action='store_true', help='render all frames with one sample count, resumable')
+    p.add_argument('--frames', type=int, nargs='+', help='frames to render instead of 0, 60 and 119')
     p.add_argument('--scale', type=int, default=100, help='resolution in percent, for framing checks only')
     a = p.parse_args(argv)
     if any(n < 1 for n in a.samples) or not 1 <= a.scale <= 100:
         p.error('samples must be positive and scale 1-100')
+    if a.frames and (a.animation or not all(0 <= f < FRAMES for f in a.frames)):
+        p.error(f'--frames takes 0-{FRAMES - 1} and cannot be combined with --animation')
     if a.animation and len(a.samples) != 1:
         p.error('--animation needs exactly one --samples value')
     import bpy
@@ -279,14 +399,15 @@ def main(argv):
               'license': 'Original procedural scene; no external models, textures or HDRIs.'}
     log = a.output / 'frames.json'
     rows = []
-    if a.animation and log.exists():
+    if log.exists():
         old = json.loads(log.read_text(encoding='utf-8'))
         rows = old.pop('renders')
         if old != report:
             p.error('output folder holds frames from other settings or another script version')
+    frames = range(FRAMES) if a.animation else a.frames or TEST_FRAMES
     for samples in a.samples:
         scene.cycles.samples = samples
-        for frame in pending(rows, a.output, range(FRAMES) if a.animation else TEST_FRAMES, samples):
+        for frame in pending(rows, a.output, frames, samples):
             pose(frame)
             path = a.output / f'g01_f{frame:03}_s{samples}.png'
             with tempfile.TemporaryDirectory() as tmp:
