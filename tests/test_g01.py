@@ -79,6 +79,32 @@ class MotionTest(unittest.TestCase):
         self.assertEqual(g.TEST_FRAMES, (0, g.FRAMES // 2, g.FRAMES - 1))
         self.assertTrue(turns[0] < turns[1] < turns[2])
 
+    def test_gears_mesh_without_overlap(self):
+        def turned(points, angle, y=0.0):
+            c, s = math.cos(angle), math.sin(angle)
+            return [(y + p * c - q * s, p * s + q * c) for p, q in points]
+
+        def inside(point, polygon):
+            (y, z), hit = point, False
+            for (y1, z1), (y2, z2) in zip(polygon, polygon[1:] + polygon[:1]):
+                if (z1 > z) != (z2 > z) and y < y1 + (z - z1) * (y2 - y1) / (z2 - z1):
+                    hit = not hit
+            return hit
+
+        def near(points):
+            return [p for p in points if abs(p[1]) < 0.25 and g.GEAR_DISTANCE - 0.36 < p[0] < 0.96]
+
+        gear, pinion = g.gear_outline(g.GEAR_TEETH), g.gear_outline(g.PINION_TEETH, math.pi / g.PINION_TEETH)
+        self.assertEqual(g.GEAR_RATIO, 3)
+        for step in range(24):                       # two tooth pitches
+            angle = step * math.tau / g.GEAR_TEETH / 12
+            a, b = turned(gear, angle), turned(pinion, -g.GEAR_RATIO * angle, g.GEAR_DISTANCE)
+            self.assertFalse([p for p in near(b) if inside(p, a)], step)
+            self.assertFalse([p for p in near(a) if inside(p, b)], step)
+            # Driven slightly further, the drum gear must push into the pinion: the teeth really touch.
+            pushed = turned(gear, angle + 2.5 * g.BACKLASH / (g.GEAR_MODULE * g.GEAR_TEETH / 2))
+            self.assertTrue([p for p in near(b) if inside(p, pushed)] + [p for p in near(pushed) if inside(p, b)], step)
+
     def test_resume_repeats_missing_and_damaged_frames(self):
         with tempfile.TemporaryDirectory() as tmp:
             out, rows = Path(tmp), []

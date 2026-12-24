@@ -14,6 +14,7 @@ import re
 import sys
 import time
 import unicodedata
+from http.client import HTTPException
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.error import HTTPError
@@ -146,7 +147,7 @@ def collect(urls, folder, get=http_get):
             continue
         try:
             kind, body = get(url)
-        except OSError as exc:
+        except (OSError, HTTPException) as exc:
             raise ValueError(f'Cannot fetch {url}: {exc}. Save its text yourself: '
                              f'python facts.py add {folder} {url} text.txt') from exc
         if kind == 'text/html':

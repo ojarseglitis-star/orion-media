@@ -10,6 +10,7 @@ PROJECT_DIR/work and PROJECT_DIR/export. Never publishes. Guide: docs/RAZOSANAS_
 import argparse
 import datetime
 import hashlib
+import http.client
 import importlib.util
 import json
 import os
@@ -384,7 +385,8 @@ def main(argv=None):
             cycle.run(a.until)
         else:
             getattr(cycle, a.command)()
-    except (OSError, ValueError, KeyError, ImportError, r.RenderError, subprocess.SubprocessError) as exc:
+    except (OSError, ValueError, KeyError, ImportError, r.RenderError, subprocess.SubprocessError,
+            http.client.HTTPException) as exc:
         print(f'ERROR: {type(exc).__name__ + ": " if isinstance(exc, KeyError) else ""}{exc}', file=sys.stderr)
         return 1
     return 0

@@ -1,6 +1,7 @@
 """Opt-in local Ollama script proposals. Never renders, publishes or pulls models."""
 import argparse
 import hashlib
+from http.client import HTTPException
 import json
 from pathlib import Path
 import re
@@ -193,7 +194,7 @@ def main():
         with args.output.open("x", encoding="utf-8") as file:
             json.dump(result, file, ensure_ascii=False, indent=2)
             file.write("\n")
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    except (OSError, HTTPException, ValueError, KeyError, TypeError, AttributeError):
         parser.exit(1, "ERROR: local generation or validation failed. No approved draft produced.\n")
 
 
