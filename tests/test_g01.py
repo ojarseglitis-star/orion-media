@@ -21,12 +21,39 @@ class MotionTest(unittest.TestCase):
         self.assertLess(steps[0], max(steps) / 10)
         self.assertLess(steps[-1], max(steps) / 10)
 
-    def test_rope_length_matches_drum_rotation(self):
-        top, bottom = g.rope_ends(0)
+    def test_rope_neither_stretches_nor_slips(self):
+        start = g.hanging_length(0, 0.0)
         for frame in range(g.FRAMES):
-            a, b = g.rope_ends(frame)
-            paid_out = (a - b) - (top - bottom)
-            self.assertAlmostEqual(paid_out, g.drum_angle(frame) * (g.DRUM_RADIUS + g.ROPE_RADIUS))
+            angle = g.drum_angle(frame)
+            self.assertAlmostEqual(g.hanging_length(frame, angle) - start, angle * g.WIND)
+            for x in g.ROPE_X:
+                lengths = [g.rope_length() * i / 2000 for i in range(2001)]
+                points = [g.rope_point(s, frame, x) for s in lengths]
+                self.assertAlmostEqual(sum(map(math.dist, points, points[1:])), g.rope_length(), delta=0.002)
+
+    def test_rope_ends_stay_on_clamp_and_lug(self):
+        for x in g.ROPE_X:
+            clamp = g.rope_point(0, 0, x)
+            for frame in range(g.FRAMES):
+                lug = g.rope_point(g.rope_length(), frame, x)
+                expected = (x, g.rope_y(), g.weight_z(frame) + g.WEIGHT_SIZE[2] / 2)
+                self.assertLess(math.dist(lug, expected), 1e-9)
+                # The clamp turns with the drum: a positive turn about +X.
+                a, y, z = g.drum_angle(frame), clamp[1], clamp[2] - g.DRUM_Z
+                turned = (clamp[0], y * math.cos(a) - z * math.sin(a), g.DRUM_Z + y * math.sin(a) + z * math.cos(a))
+                self.assertLess(math.dist(g.rope_point(0, frame, x), turned), 1e-9)
+
+    def test_winding_fits_drum_and_ropes_hang_almost_straight(self):
+        for frame in range(g.FRAMES):
+            angle = g.drum_angle(frame)
+            self.assertLess(abs(g.rope_shift(angle)) / g.hanging_length(frame, angle), math.tan(math.radians(2)))
+        self.assertLess(max(abs(g.rope_point(0, f, x)[0]) for f in (0, 119) for x in g.ROPE_X), 1.5)
+        self.assertGreater(g.ROPE_TURNS - g.drum_angle(g.FRAMES - 1) / math.tau, 3)      # turns left at the bottom
+        self.assertGreater(g.ROPE_PITCH, 2 * g.ROPE_RADIUS)
+
+    def test_painted_marks_do_not_appear_to_run_backwards(self):
+        fastest = max(g.weight_z(f) - g.weight_z(f + 1) for f in range(g.FRAMES - 1))
+        self.assertLess(fastest, g.MARK_EVERY / 4)
 
     def test_weight_clears_drum_and_floor(self):
         half = g.WEIGHT_SIZE[2] / 2
