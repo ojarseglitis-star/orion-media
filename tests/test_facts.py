@@ -61,6 +61,12 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(len(found), 1)
         self.assertIn('70', found[0])
 
+    def test_half_may_rest_on_fifty_percent_only(self):
+        for text, count in (('It loses 20% to 50% of its energy.', 0), ('It loses 50 joules of its energy.', 1)):
+            quote = {'source': URL, 'quote': text}
+            with self.subTest(text):
+                self.assertEqual(len(facts.check(script('It loses up to half.', quote), {URL: text})[1]), count)
+
     def test_copied_sentence_is_refused(self):
         self.assertIn('own words', self.problems('Round-trip efficiency is about 85 percent, and the plant has many.', {'source': URL, 'quote': TEXT[45:]})[0])
 

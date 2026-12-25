@@ -56,3 +56,7 @@ PR #4 un main neatkarīgi pievienoja python-ci.yml. Konflikta dēļ nebija jauna
 
 ## 2026-12-24 — OR-028 (PR #30)
 - OR-028 INCIDENT, izlabots pirms PR. `facts.py`, saglabājot tīmekļa lapu kā tekstu, izmeta augšrakstus, tāpēc "10^5 cikli" kļuva par "10 cikli" un pierādījumā būtu nepareizs skaitlis. Mākslīgie testi to neatklāja; atklāja īsta Wikipedia lapa. Labojums: izmet tikai atsauču augšrakstus; regresija `test_page_is_saved_once_as_text`. Profilakse: teksta ieguvi izmēģināt ar īstu lapu.
+
+## 2026-12-25 — OR-029 un OR-030 (pirmā filma par jaunu tēmu)
+- OR-029 INCIDENT, izlabots. Runas pārbaude `--whisper` krita ar `TypeError`, jo faster-whisper 1.2.1 neder kopā ar jaunāku PyAV. Labojums: skaņu nolasa FFmpeg. Pārbaudīts ar īstu modeli; CI to nepalaiž.
+- OR-030 RISK. Lokālais modelis (Qwen3 4B) no citāta par gadu desmitiem ilgu kalpošanu uzrakstīja, ka spararati enerģiju glabā gadu desmitiem. Citāts bija īsts, tāpēc `facts.py` to pieņēma. Profilakse: pirms renderēšanas `facts.md` izlasa cilvēks; `production` bez `approve` nesākas.

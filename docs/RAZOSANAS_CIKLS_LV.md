@@ -42,5 +42,6 @@ Mapē ieliek `brief.json`:
 ## Robežas
 - Sagataves ir vienkāršākas par gravitācijas filmas ainām, un to ir 12, galvenokārt par enerģiju un mašīnām. Citai tēmai jāpievieno savi objekti (`objects`) vai jauna sagatave.
 - `content/gravity` ainas renderē `blender/gravity_film` ([apraksts](GRAVITY_FILM_LV.md)). Ar `--clips` renderēt nevajag.
-- Neliela modeļa teksts ir melnraksts, ko pirms filmēšanas jāpārlasa.
+- Neliela modeļa teksts ir melnraksts, ko pirms filmēšanas jāpārlasa: tas mēdz sagrozīt nozīmi arī tad, ja citāts un skaitļi ir pareizi (OR-030).
+- Runas pārbaudei ar `--whisper` vajag `pip install faster-whisper==1.2.1` un lokālu modeļa mapi.
 - Pārbaudīts tikai Linux vidē, Windows nav.
