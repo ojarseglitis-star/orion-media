@@ -76,11 +76,15 @@ def word_errors(expected, heard):
     return row[-1] / max(1, len(a))
 
 
-def listen(video, model_dir):
+def listen(ffmpeg, video, model_dir):
     """Transcribe with a local faster-whisper model; never downloads."""
+    import numpy as np
     from faster_whisper import WhisperModel
+    # FFmpeg reads the sound: faster-whisper 1.2.1 cannot open files with newer versions of its PyAV library.
+    pcm = subprocess.run([ffmpeg, '-hide_banner', '-nostdin', '-loglevel', 'error', '-i', str(video), '-vn', '-ac', '1', '-ar', '16000',
+                          '-f', 's16le', '-'], check=True, capture_output=True, timeout=600).stdout
     model = WhisperModel(str(model_dir), device='cpu', compute_type='int8', local_files_only=True)
-    segments, _ = model.transcribe(str(video), language='en', beam_size=5)
+    segments, _ = model.transcribe(np.frombuffer(pcm, '<i2').astype(np.float32) / 32768, language='en', beam_size=5)
     return ' '.join(segment.text.strip() for segment in segments)
 
 
@@ -119,7 +123,7 @@ def inspect(package, out, whisper=None, ffmpeg=None):
     manifest = json.loads((package / 'render.json').read_text(encoding='utf-8'))
     video = package / 'video.mp4'
     facts = measure(ffmpeg, video, manifest.get('voice') is not None)
-    heard = listen(video, whisper) if whisper else None
+    heard = listen(ffmpeg, video, whisper) if whisper else None
     checks = judge(manifest, facts, srt_cues((package / 'captions.srt').read_text(encoding='utf-8')), heard)
     out.mkdir(parents=True, exist_ok=True)
     contact_sheet(ffmpeg, video, sum(scene['seconds'] for scene in manifest['scenes']), out / 'kadri.jpg')
