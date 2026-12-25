@@ -227,6 +227,11 @@ def numbers(text):
     return found
 
 
+def _shares(text):
+    """Percentages as fractions, so that "half" may rest on "50%"."""
+    return [float(p) / 100 for p in re.findall(r'(\d+(?:\.\d+)?)\s*(?:%|percent\b)', text.lower())]
+
+
 def calculate(expression):
     """Plain arithmetic only."""
     ops = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv,
@@ -285,7 +290,7 @@ def check(script, sources):
                     raise ValueError(f'source is not saved: {url}')
                 if _plain(quote) not in texts[url]:
                     raise ValueError(f'quote is not in {url}: "{quote}"')
-                row = {'values': numbers(quote), 'text': quote, 'source': url}
+                row = {'values': numbers(quote) + _shares(quote), 'text': quote, 'source': url}
         except ValueError as exc:
             problems.append(f'{name}: {exc}')
             continue
