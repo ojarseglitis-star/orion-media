@@ -40,6 +40,9 @@ Mapē ieliek `brief.json`:
 - `cues.json` nav obligāts. Bez tā skaņu ieplāno pēc ainu garuma; `ambience` failā `brief.json` katrai ainai var izvēlēties `wind`, `water` vai `none`. Pilns paraugs ir `content/gravity/cues.json`.
 
 ## Robežas
+- Spararatam, zobratiem un turbīnai piemērots fons ir `"backdrop": "hall"` (mašīnzāle). Vēja ģeneratoram un baterijām der `trees`.
+- Priekšskatījuma kadrs uz 4 kodoliem bez GPU prasa ap 4 s laukā un ap 6,5 s mašīnzālē, tāpēc 32 s filma renderējas 1 līdz 2 stundas. `production` kadrs mašīnzālē prasīja 102 s, tātad tādai pašai filmai vajadzētu ap 27 stundām. Pārtrauktu darbu var turpināt.
+- Sīkāk izstrādātas ir piecas sagataves: spararats, zobrati, turbīna, vēja ģenerators un baterija. Pārējām septiņām ir jaunie materiāli, bet vecā forma.
 - Sagataves ir vienkāršākas par gravitācijas filmas ainām, un to ir 12, galvenokārt par enerģiju un mašīnām. Citai tēmai jāpievieno savi objekti (`objects`) vai jauna sagatave.
 - `content/gravity` ainas renderē `blender/gravity_film` ([apraksts](GRAVITY_FILM_LV.md)). Ar `--clips` renderēt nevajag.
 - Neliela modeļa teksts ir melnraksts, ko pirms filmēšanas jāpārlasa: tas mēdz sagrozīt nozīmi arī tad, ja citāts un skaitļi ir pareizi (OR-030).
