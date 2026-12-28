@@ -50,7 +50,24 @@ class SpecTest(unittest.TestCase):
 
     def test_gears_mesh(self):
         big, small = [p for p in S.gears()[1] if p.get('spin')]
-        self.assertAlmostEqual(big['spin'][1] * 20, -small['spin'][1] * 12)     # equal speed at the teeth
+        teeth = [next(p for p in wheel['parts'] if p['shape'] == 'gear') for wheel in (big, small)]
+        self.assertAlmostEqual(big['spin'][1] * teeth[0]['teeth'], -small['spin'][1] * teeth[1]['teeth'])   # equal speed at the teeth
+        module = {round(t['size'][0] / (t['teeth'] + 2), 6) for t in teeth}
+        self.assertEqual(len(module), 1)                                        # teeth of the same size
+        self.assertAlmostEqual(small['at'][0] - big['at'][0], module.pop() * sum(t['teeth'] for t in teeth) / 2)
+
+    def test_scenery_is_made_of_valid_parts(self):
+        for name in ('city', 'trees', 'hall'):
+            with self.subTest(name):
+                parts = S.backdrop(name, 12, 9)
+                self.assertEqual(parts, S.backdrop(name, 12, 9))                # the same in every run
+                for part in parts:
+                    S._check_objects([part])
+
+    def test_every_material_can_be_made(self):
+        surfaces = (STAGE / 'surfaces.py').read_text(encoding='utf-8')
+        for name in S.MATERIALS:
+            self.assertIn(f"'{name}': ((", surfaces)
 
     def test_bars_are_proportional(self):
         self.assertEqual(S.bar_heights([{'value': 50}, {'value': 100}], 9), [4.5, 9])
@@ -59,6 +76,8 @@ class SpecTest(unittest.TestCase):
         for bad in (None, {}, {'props': ['ufo']}, {'props': ['house'] * 5}, {'props': ['house'], 'look': 'neon'}, {'props': ['house'], 'x': 1},
                     {'bars': [{'label': 'a', 'value': 1}]}, {'bars': [{'label': 'a', 'value': 1}, {'label': 'b', 'value': -1}]},
                     {'props': ['house'], 'title': 'two\nlines'}, {'objects': [{'shape': 'box', 'at': [0, 0, 0], 'size': [1, 1, 0], 'material': 'steel'}]},
+                    {'objects': [{'shape': 'tube', 'at': [0, 0, 0], 'size': [1, 1, 1], 'material': 'steel'}]},
+                    {'objects': [{'shape': 'gear', 'at': [0, 0, 0], 'size': [1, 1, 1], 'material': 'steel', 'teeth': 5000}]},
                     {'objects': [{'shape': 'box', 'at': [0, 0, 'frame'], 'size': [1, 1, 1], 'material': 'steel'}]}):
             with self.subTest(bad), self.assertRaises(ValueError):
                 S.validate(bad)

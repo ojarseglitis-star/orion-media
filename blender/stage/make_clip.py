@@ -10,6 +10,7 @@ import hashlib
 import json
 import math
 import os
+import random
 import shutil
 import subprocess
 import sys
@@ -19,6 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import spec as S
+import surfaces
 
 HERE = Path(__file__).resolve().parent
 FONT = HERE / 'fonts' / 'Inter-SemiBold.otf'
@@ -33,18 +35,7 @@ LOOKS = {   # sun height in degrees, strength and colour, sky strength, exposure
     'dusk': dict(el=1.5, sun=1.6, colour=(1, .42, .20), sky=.13, exposure=1.3, lamps=4),
     'night': dict(el=-4, sun=.25, colour=(.50, .66, 1), sky=.12, exposure=2.4, lamps=3),
 }
-PAINT = {   # colour, metallic, roughness
-    'concrete': ((.36, .35, .33), 0, .85), 'steel': ((.55, .57, .60), 1, .32), 'dark_steel': ((.07, .075, .085), .6, .45),
-    'copper': ((.80, .36, .18), 1, .28), 'white_paint': ((.72, .73, .72), 0, .38), 'red_paint': ((.50, .03, .02), 0, .35),
-    'yellow_paint': ((.75, .37, .02), 0, .4), 'blue_paint': ((.03, .13, .34), 0, .35), 'green_paint': ((.04, .22, .13), 0, .4),
-    'glass': ((.10, .16, .20), .5, .08), 'solar': ((.008, .018, .065), .4, .12), 'wood': ((.20, .10, .045), 0, .7),
-    'leaf': ((.035, .085, .025), 0, .8), 'brick': ((.30, .10, .06), 0, .85), 'lit_window': ((.3, .22, .12), 0, .2),
-    'glow': ((.05, .3, .35), 0, .3), 'label': ((.8, .8, .8), 0, .5), 'water': ((.02, .07, .09), 0, .05),
-}
-GLOW = {'label': (1, 1, 1), 'lit_window': (1, .62, .28), 'glow': (.10, .85, 1)}
-GROUND = {'grass': ((.075, .105, .028), (.15, .135, .055), .95), 'desert': ((.42, .25, .13), (.55, .36, .20), .95),
-          'concrete': ((.20, .20, .195), (.30, .295, .28), .7), 'water': ((.012, .045, .06), (.02, .06, .075), .06),
-          'studio': ((.10, .11, .125), (.12, .13, .145), .3)}
+GRADE = 'curves=all=0/0 0.10/0.09 0.40/0.46 0.80/0.87 1/1,colorbalance=rs=-.012:bs=.018:rh=.015:bh=-.018,vignette=a=PI/9,noise=alls=3:allf=t+u:all_seed=7,'
 
 
 # frames ------------------------------------------------------------------------------------
@@ -77,7 +68,7 @@ def valid_png(path):
 def fingerprint(scene, mode):
     """Changes whenever finished frames could look different."""
     parts = [json.dumps(scene, sort_keys=True), json.dumps(MODES[mode], sort_keys=True),
-             *(sha256(HERE / name) for name in ('spec.py', 'make_clip.py', 'requirements.txt'))]
+             *(sha256(HERE / name) for name in ('spec.py', 'surfaces.py', 'make_clip.py', 'requirements.txt'))]
     return hashlib.sha256('\n'.join(parts).encode()).hexdigest()
 
 
@@ -96,6 +87,7 @@ class Builder:
     def __init__(self, bpy, spec, frames, fps):
         self.bpy, self.spec, self.frames, self.fps = bpy, spec, frames, fps
         self.look, self.materials, self.meshes = LOOKS[spec['look']], {}, {}
+        self.floor = 'concrete' if spec['backdrop'] == 'hall' else spec['ground']
         bpy.ops.wm.read_factory_settings(use_empty=True)
         self.scene = bpy.context.scene
 
@@ -104,44 +96,18 @@ class Builder:
         obj.parent = parent
         return obj
 
-    def material(self, name):
-        if name in self.materials:
-            return self.materials[name]
-        colour, metallic, roughness = PAINT[name]
-        m = self.bpy.data.materials.new(name)
-        m.use_nodes = True
-        nodes, links = m.node_tree.nodes, m.node_tree.links
-        p = next(n for n in nodes if n.type == 'BSDF_PRINCIPLED')
-        p.inputs['Metallic'].default_value = metallic
-        if name in GLOW:
-            p.inputs['Base Color'].default_value = (*colour, 1)
-            p.inputs['Emission Color'].default_value = (*GLOW[name], 1)
-            p.inputs['Emission Strength'].default_value = self.look['sky'] * 9 / 2 ** self.look['exposure'] if name == 'label' else self.look['lamps'] * (3 if name == 'glow' else 1)
-        else:   # slightly uneven colour and gloss, so large faces do not look like plastic
-            place = nodes.new('ShaderNodeNewGeometry')
-            noise = nodes.new('ShaderNodeTexNoise')
-            noise.inputs['Scale'].default_value, noise.inputs['Detail'].default_value = .9, 5
-            links.new(place.outputs['Position'] if name in ('concrete', 'brick') else nodes.new('ShaderNodeTexCoord').outputs['Object'],
-                      noise.inputs['Vector'])
-            tint = nodes.new('ShaderNodeMix')
-            tint.data_type = 'RGBA'
-            tint.inputs['A'].default_value = (*(c * .72 for c in colour), 1)
-            tint.inputs['B'].default_value = (*(min(1, c * 1.2) for c in colour), 1)
-            links.new(noise.outputs['Fac'], tint.inputs['Factor'])
-            links.new(tint.outputs['Result'], p.inputs['Base Color'])
-            gloss = nodes.new('ShaderNodeMapRange')
-            gloss.inputs['To Min'].default_value, gloss.inputs['To Max'].default_value = roughness * .75, min(1, roughness * 1.3)
-            links.new(noise.outputs['Fac'], gloss.inputs['Value'])
-            links.new(gloss.outputs['Result'], p.inputs['Roughness'])
-        self.materials[name] = m
-        return m
+    def material(self, name, clean=False):
+        if (name, clean) not in self.materials:
+            self.materials[name, clean] = surfaces.surface(self.bpy, name, self.look, self.horizon, clean)
+        return self.materials[name, clean]
 
     def mesh(self, o):
-        """Unit shapes are shared; size becomes the object scale, except where that would distort them."""
+        """Meshes have their real size, so that patterns keep their scale; equal parts share one. Only trees are scaled."""
         import bmesh
         shape, top, sides, bevel, wire = o['shape'], o.get('top', 0), o.get('sides', 48), o.get('bevel', 0), o.get('wire', 0)
-        real = shape == 'torus' or bevel or wire
-        key = (shape, top, sides, bevel, wire, tuple(o['size']) if real or shape == 'cone' else None, o['material'])
+        real = shape != 'tree'
+        key = (shape, top, sides, bevel, wire, tuple(o['size']) if real else None, o['material'], o.get('clean'),
+               *(str(o.get(k)) for k in ('teeth', 'hole', 'twist', 'path', 'kind')))
         if key in self.meshes:
             return self.meshes[key]
         mesh, bm = self.bpy.data.meshes.new(shape), bmesh.new()
@@ -157,14 +123,64 @@ class Builder:
             for i in range(96):
                 for j in range(16):
                     bm.faces.new((rows[i][j], rows[(i + 1) % 96][j], rows[(i + 1) % 96][(j + 1) % 16], rows[i][(j + 1) % 16]))
+        elif shape == 'ring':
+            r, hole, h = x / 2, x / 2 * o.get('hole', .8), z / 2
+            c = min(bevel, (r - hole) * .45, h * .45)
+            outline = [(hole, c - h), (hole + c, -h), (r - c, -h), (r, c - h), (r, h - c), (r - c, h), (hole + c, h), (hole, h - c)] if c else \
+                [(hole, -h), (r, -h), (r, h), (hole, h)]
+            self.tie(bm, [[(a * math.cos(u), a * math.sin(u), b) for a, b in outline] for u in (math.tau * i / sides for i in range(sides))], True)
+        elif shape == 'gear':
+            teeth, r, h = o.get('teeth', 24), x / 2, z / 2
+            tall = 2.25 * x / (teeth + 2)       # standard tooth: outer diameter = module * (teeth + 2)
+            c = min(bevel, tall * .3, h * .3)
+            sections = []
+            for i in range(teeth):
+                for a, d in ((-.5, 1), (-.29, 1), (-.25, .78), (-.17, .30), (-.12, 0), (.12, 0), (.17, .30), (.25, .78), (.29, 1)):
+                    u, q = math.tau * (i + a) / teeth, r - tall * d
+                    hole = r * o.get('hole', .8)
+                    sections.append([(k * math.cos(u), k * math.sin(u), b) for k, b in
+                                     ((hole, -h), (q - c, -h), (q, c - h), (q, h - c), (q - c, h), (hole, h))])
+            self.tie(bm, sections, True)
+        elif shape == 'blade':
+            around, sections = 14, []
+            for i in range(25):
+                t = (i / 24) ** 1.25
+                wing = min(1, max(0, (t - .03) / .17))
+                wing = wing * wing * (3 - 2 * wing)
+                chord = y * (1 - wing) + wing * x * (1 - .82 * max(0, t - .2) / .8) * (1 if t < .97 else .6)
+                thick = y * (1 - wing) + wing * y * (.62 - .56 * t)
+                turn = math.radians(o.get('twist', 16)) * (1 - t) ** 1.6
+                ring = []
+                for k in range(around * 2):
+                    a = math.tau * k / (around * 2)
+                    u = (1 + math.cos(a)) / 2       # 0 leading edge, 1 trailing edge
+                    round_y = math.sin(a) / 2
+                    foil = math.copysign(2.6 * (.2969 * u ** .5 - .126 * u - .3516 * u * u + .2843 * u ** 3 - .1036 * u ** 4) * 1.95 / 2, math.sin(a))
+                    px, py = chord * (u - .5 + wing * .2), thick * (round_y * (1 - wing) + foil * wing)
+                    ring.append((px * math.cos(turn) - py * math.sin(turn), px * math.sin(turn) + py * math.cos(turn), z * t))
+                sections.append(ring)
+            self.tie(bm, sections, False)
+        elif shape == 'tube':
+            from mathutils import Vector
+            path = [Vector(q) for q in o['path']]
+            sections, side = [], None
+            for i, q in enumerate(path):
+                a, b = (q - path[i - 1]).normalized() if i else None, (path[i + 1] - q).normalized() if i + 1 < len(path) else None
+                along = ((a or b) + (b or a)).normalized()
+                side = along.orthogonal().normalized() if side is None else (side - along * side.dot(along)).normalized()
+                other = along.cross(side)
+                sections.append([q + (side * math.cos(u) + other * math.sin(u)) * x / 2 for u in (math.tau * k / 12 for k in range(12))])
+            self.tie(bm, sections, False)
+        elif shape == 'tree':
+            self.conifer(bm, o.get('kind', 0))
         else:
             bmesh.ops.create_cone(bm, cap_ends=True, segments=sides, radius1=.5, radius2=.5 if shape == 'cylinder' else .5 * top, depth=1)
-        if real and shape != 'torus':
+        if shape in ('box', 'sphere', 'cylinder', 'cone'):
             bmesh.ops.scale(bm, vec=(x, y, z), verts=bm.verts)
-        if bevel:
+        if bevel and shape not in ('ring', 'gear'):
             bmesh.ops.bevel(bm, geom=bm.edges[:], offset=min(bevel, .45 * min(x, y, z)), segments=3, profile=.5, affect='EDGES')
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-        if shape != 'box' or bevel:
+        if shape not in ('box', 'tree') or bevel:
             for face in bm.faces:
                 face.smooth = True
             for edge in bm.edges:
@@ -172,9 +188,53 @@ class Builder:
                     edge.smooth = False
         bm.to_mesh(mesh)
         bm.free()
-        mesh.materials.append(self.material(o['material']))
+        mesh.materials.append(self.material(o['material'], o.get('clean', False)))
+        if shape == 'tree':
+            mesh.materials.append(self.material('wood'))
         self.meshes[key] = (mesh, real)
         return self.meshes[key]
+
+    @staticmethod
+    def tie(bm, sections, closed):
+        """Skin over a row of equal outlines; the ends are closed with flat faces if the row is not a loop."""
+        rows, around = [[bm.verts.new(p) for p in section] for section in sections], len(sections[0])
+        for a, b in zip(rows, rows[1:] + rows[:1] if closed else rows[1:]):
+            for k in range(around):
+                bm.faces.new((a[k], a[(k + 1) % around], b[(k + 1) % around], b[k]))
+        if not closed:
+            bm.faces.new(rows[0])
+            bm.faces.new(rows[-1])
+
+    @staticmethod
+    def conifer(bm, kind):
+        """Tree of width 1 and height 1: layers of drooping branches around a trunk."""
+        rng = random.Random(kind)
+        layers, first = 13 + kind, len(bm.faces)
+        for j in range(layers):
+            share = j / layers
+            z, r = .10 + .84 * share, .5 * (1 - share) ** .8 * rng.uniform(.82, 1.1)
+            count, turn = 9 + round(9 * (1 - share)), rng.random() * 6
+            top = bm.verts.new((rng.uniform(-.01, .01), rng.uniform(-.01, .01), z + .13))
+            rim = []
+            for i in range(count * 2):
+                a, tip = math.tau * i / count / 2 + turn, i % 2
+                q = r * (rng.uniform(.8, 1.15) if tip else rng.uniform(.38, .55))
+                rim.append(bm.verts.new((q * math.cos(a), q * math.sin(a), z - (.045 * rng.uniform(.5, 1.5) if tip else -.02))))
+            for i in range(count * 2):
+                bm.faces.new((top, rim[i], rim[(i + 1) % (count * 2)]))
+        rows = [[bm.verts.new((w * math.cos(math.tau * k / 6), w * math.sin(math.tau * k / 6), z)) for k in range(6)] for w, z in ((.028, 0), (.008, .9))]
+        bark = [bm.faces.new((rows[0][k], rows[0][(k + 1) % 6], rows[1][(k + 1) % 6], rows[1][k])) for k in range(6)]
+        for face in bark:
+            face.material_index = 1
+
+    def lamp(self, obj, watts, size):
+        """Warm light that shines down from a part."""
+        data = self.bpy.data.lights.new('lamp', 'SPOT')
+        data.energy, data.color, data.shadow_soft_size = watts * self.look['lamps'], (1, .72, .45), max(.1, size / 3)
+        data.spot_size, data.spot_blend = math.radians(140), .8
+        light = self.link(self.bpy.data.objects.new('lamp', data), obj.parent)
+        light.location = obj.location
+        light.location.z -= .1
 
     def add(self, objects, parent=None):
         made = []
@@ -191,6 +251,8 @@ class Builder:
                     frame.thickness, frame.use_even_offset = o['wire'], False
                 made.append(obj)
             obj.location = o['at']
+            if o.get('light'):
+                self.lamp(obj, o['light'], max(o['size'][:2]))
             obj.rotation_euler = [math.radians(a) for a in o.get('rotate', (0, 0, 0))]
             for axis in range(3):
                 rpm, speed = o.get('spin', (0, 0, 0))[axis], o.get('travel', (0, 0, 0))[axis]
@@ -220,7 +282,7 @@ class Builder:
         for i, (bar, height) in enumerate(zip(bars, S.bar_heights(bars))):
             x = (i - (len(bars) - 1) / 2) * step
             colour = ('blue_paint', 'copper', 'green_paint', 'yellow_paint', 'red_paint', 'white_paint')[i]
-            column = self.add([S.part('box', (2.6, 2.6, height), (x, -back, height / 2), colour, bevel=.08)])[0]
+            column = self.add([S.part('box', (2.6, 2.6, height), (x, -back, height / 2), colour, bevel=.08, clean=True)])[0]
             made.append(column)
             box = self.bounds([column])
             self.drive(column, 'scale', 2, f'max(.001,{grow})')
@@ -244,40 +306,8 @@ class Builder:
 
     def ground(self, radius):
         from mathutils import noise, Vector
-        kind = self.spec['ground']
-        dark, light, rough = GROUND[kind]
-        m = self.bpy.data.materials.new('ground')
-        m.use_nodes = True
-        nodes, links = m.node_tree.nodes, m.node_tree.links
-        p = next(n for n in nodes if n.type == 'BSDF_PRINCIPLED')
-        p.inputs['Roughness'].default_value = rough
-        place = nodes.new('ShaderNodeNewGeometry')
-        ramp = nodes.new('ShaderNodeMix')
-        ramp.data_type = 'RGBA'
-        ramp.inputs['A'].default_value, ramp.inputs['B'].default_value = (*dark, 1), (*light, 1)
-        bump = nodes.new('ShaderNodeBump')
-        for scale, target in ((.06, ramp.inputs['Factor']), ({'water': .55, 'studio': .2}.get(kind, 2.2), bump.inputs['Height'])):
-            n = nodes.new('ShaderNodeTexNoise')
-            n.inputs['Scale'].default_value, n.inputs['Detail'].default_value = scale, 8 if kind != 'water' else 3
-            links.new(place.outputs['Position'], n.inputs['Vector'])
-            links.new(n.outputs['Fac'], target)
-        links.new(ramp.outputs['Result'], p.inputs['Base Color'])
-        bump.inputs['Strength'].default_value = {'water': .25, 'studio': 0, 'concrete': .12}.get(kind, .6)
-        links.new(bump.outputs['Normal'], p.inputs['Normal'])
-        # Distance haze: far ground takes the colour of the sky at the horizon.
-        haze, view, amount = nodes.new('ShaderNodeEmission'), nodes.new('ShaderNodeCameraData'), nodes.new('ShaderNodeMapRange')
-        links.new(self.sky(nodes, links, flat=True), haze.inputs['Color'])
-        haze.inputs['Strength'].default_value = self.look['sky']
-        amount.interpolation_type = 'SMOOTHSTEP'
-        for key, value in (('From Min', radius * 3), ('From Max', 2600), ('To Max', .97)):
-            amount.inputs[key].default_value = value
-        links.new(view.outputs['View Distance'], amount.inputs['Value'])
-        blend, out = nodes.new('ShaderNodeMixShader'), next(n for n in nodes if n.type == 'OUTPUT_MATERIAL')
-        links.new(amount.outputs['Result'], blend.inputs[0])
-        links.new(p.outputs[0], blend.inputs[1])
-        links.new(haze.outputs[0], blend.inputs[2])
-        links.new(blend.outputs[0], out.inputs['Surface'])
-
+        kind = self.floor
+        m = surfaces.ground(self.bpy, kind, self.look, self.horizon, radius)
         # Flat in the middle, hills far away; rings get wider with distance.
         hills = 0 if kind in ('water', 'studio') and self.spec['backdrop'] != 'mountains' else 230 if self.spec['backdrop'] == 'mountains' else 38
         rings, around = [0] + [radius * 1.6 * (3000 / (radius * 1.6)) ** (i / 70) for i in range(71)], 180
@@ -300,6 +330,54 @@ class Builder:
             polygon.use_smooth = True
         mesh.materials.append(m)
         self.link(self.bpy.data.objects.new('ground', mesh))
+
+    def scatter(self, radius, subjects):
+        """Grass and stones near the camera; copies share a few meshes, so they cost little."""
+        import bmesh
+        rng, keep = random.Random('grass'), []
+        for obj in subjects:            # nothing grows through foundations
+            low, high = self.bounds([obj])
+            if low[2] < .3:
+                keep.append((low[0] - .1, high[0] + .1, low[1] - .1, high[1] + .1))
+        kinds = {'grass': [], 'stone': []}
+        for k in range(6):
+            bm = bmesh.new()
+            for _ in range(46):
+                a, r, h, w = rng.random() * math.tau, .34 * rng.random() ** .5, rng.uniform(.10, .34), rng.uniform(.006, .012)
+                x, y, lean, turn = r * math.cos(a), r * math.sin(a), rng.uniform(.05, .22), rng.random() * math.tau
+                dx, dy, sx, sy = lean * math.cos(turn), lean * math.sin(turn), -w * math.sin(turn), w * math.cos(turn)
+                v = [bm.verts.new(p) for p in ((x - sx, y - sy, -.02), (x + sx, y + sy, -.02), (x + dx * .4 + sx * .7, y + dy * .4 + sy * .7, h * .6),
+                                               (x + dx * .4 - sx * .7, y + dy * .4 - sy * .7, h * .6), (x + dx, y + dy, h))]
+                bm.faces.new(v[:4])
+                bm.faces.new((v[3], v[2], v[4]))
+            kinds['grass'].append(self.finish_mesh(bm, 'grass', 'leaf' if k % 3 else 'straw'))
+        for k in range(4):
+            from mathutils import noise, Vector
+            bm = bmesh.new()
+            bmesh.ops.create_icosphere(bm, subdivisions=2, radius=1)
+            for v in bm.verts:
+                v.co *= 1 + .5 * noise.noise(v.co * 1.2 + Vector((k * 9, 0, 0)))
+                v.co.z *= .6
+            kinds['stone'].append(self.finish_mesh(bm, 'stone', 'stone'))
+        reach = radius * 3.2
+        for name, count in (('grass', 9000 if self.floor == 'grass' else 500), ('stone', 700)):
+            for i in range(count):
+                x, y = rng.uniform(-reach, reach) * .8, -reach + 1.7 * reach * rng.random() ** 1.3
+                if any(a < x < b and c < y < d for a, b, c, d in keep):
+                    continue
+                obj = self.link(self.bpy.data.objects.new(name, kinds[name][i % len(kinds[name])]))
+                size = rng.uniform(.7, 1.5) if name == 'grass' else .02 + .12 * rng.random() ** 5
+                obj.location, obj.scale, obj.rotation_euler = (x, y, 0), (size,) * 3, (0, 0, rng.random() * 6.3)
+
+    def finish_mesh(self, bm, name, material):
+        mesh = self.bpy.data.meshes.new(name)
+        bm.to_mesh(mesh)
+        bm.free()
+        mesh.materials.append(self.material(material))
+        return mesh
+
+    def horizon(self, n):
+        return self.sky(n.tree.nodes, n.tree.links, flat=True)
 
     def sky(self, nodes, links, flat=False):
         sky = nodes.new('ShaderNodeTexSky')
@@ -386,8 +464,10 @@ class Builder:
         low[2] = max(0, low[2])
         radius = max(12, math.hypot(high[0] - low[0], high[1] - low[1]) / 2)
         self.ground(radius)
-        if self.spec['backdrop'] in ('city', 'trees'):
-            self.add(S.backdrop(self.spec['backdrop'], radius))
+        if self.spec['backdrop'] in ('city', 'trees', 'hall'):
+            self.add(S.backdrop(self.spec['backdrop'], radius, high[2]))
+        if self.floor in ('grass', 'desert'):
+            self.scatter(radius, subjects)
         self.light()
         self.camera(low, high)
 
@@ -430,7 +510,7 @@ def encode(ffmpeg, frames, scene, mode, target):
     quality = MODES[mode]
     subprocess.run([ffmpeg, '-hide_banner', '-nostdin', '-y', '-loglevel', 'error', '-framerate', str(scene['fps']), '-start_number', '1',
                     '-i', str(frames / 'f%04d.png'), '-frames:v', str(scene['seconds'] * scene['fps']),
-                    '-vf', overlay(scene['spec']) + 'scale=out_color_matrix=bt709:out_range=tv,setsar=1,format=yuv420p',
+                    '-vf', GRADE + overlay(scene['spec']) + 'scale=out_color_matrix=bt709:out_range=tv,setsar=1,format=yuv420p',
                     '-c:v', 'libx264', '-preset', quality['preset'], '-crf', str(quality['crf']), '-colorspace', 'bt709',
                     '-color_primaries', 'bt709', '-color_trc', 'bt709', '-movflags', '+faststart', '-f', 'mp4', str(target)],
                    check=True, cwd=HERE)
