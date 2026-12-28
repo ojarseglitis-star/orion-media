@@ -276,7 +276,7 @@ class Builder:
     def bars(self):
         """Columns that grow to their height, with label and value in front."""
         bars, unit = self.spec['bars'], self.spec['unit']
-        step, made, back = 5.0, [], 9 if self.spec['props'] or self.spec['objects'] else 0
+        step, made, back = 5.4, [], 9 if self.spec['props'] or self.spec['objects'] else 0
         font = self.bpy.data.fonts.load(str(FONT))
         grow = f'(3-2*min(1,frame/{1.6 * self.fps:.0f}))*min(1,frame/{1.6 * self.fps:.0f})**2'
         for i, (bar, height) in enumerate(zip(bars, S.bar_heights(bars))):
@@ -294,14 +294,17 @@ class Builder:
                 curve.materials.append(self.material('label'))
                 obj = self.link(self.bpy.data.objects.new('text', curve))
                 if z < 0:       # label stands in front of its column
-                    obj.location, obj.rotation_euler = (x, box[0][1] - .9, .15), (math.radians(80), 0, 0)
+                    obj.location, obj.rotation_euler = (x, box[0][1] - .9, .45), (math.radians(80), 0, 0)
                 else:
                     obj.location, obj.rotation_euler = (x, -back, z), (math.radians(90), 0, 0)
                     self.drive(obj, 'location', 2, f'{height:.5f}*max(.001,{grow})+.5')
                 self.bpy.context.view_layer.update()
                 if obj.dimensions.x > step * .92:
                     curve.size *= step * .92 / obj.dimensions.x
-                made.append(obj)
+                    self.bpy.context.view_layer.update()
+                # A dark plate keeps the white text readable in front of a bright sky.
+                plate = (obj.dimensions.x + .5, curve.size * 1.45, .1)
+                made += [obj, *self.add([S.part('box', plate, (0, curve.size * .35, -.12), 'rubber', bevel=.04, clean=True)], obj)]
         return made
 
     def ground(self, radius):
@@ -433,10 +436,13 @@ class Builder:
         wide, tall = high[0] - low[0], high[2] - low[2]
         lens, sensor = 35, 36
         distance = max(wide / 2 / (sensor / 2 / lens) / .82, tall / 2 / (sensor * 9 / 32 / lens) / .82) + (high[1] - low[1]) / 2
+        if self.spec['title'] or self.spec['end_card']:     # room for the text below the subjects
+            distance *= 1.3
         aim = self.link(self.bpy.data.objects.new('aim', None))
         aim.location = centre[0], centre[1], low[2] + tall * .47
         data = self.bpy.data.cameras.new('camera')
         data.lens, data.clip_end, data.dof.use_dof, data.dof.focus_object = lens, 8000, True, aim
+        data.shift_y = -.065 if self.spec['title'] or self.spec['end_card'] else 0
         data.dof.aperture_fstop = max(.6, 1.6 * 12 / distance)
         obj = self.link(self.bpy.data.objects.new('camera', data))
         track = obj.constraints.new('TRACK_TO')
