@@ -26,7 +26,7 @@ HERE = Path(__file__).resolve().parent
 FONT = HERE / 'fonts' / 'Inter-SemiBold.otf'
 MODES = {   # resolution %, samples, noise threshold (0 = fixed samples), light bounces, x264 preset and CRF
     'preview': dict(scale=50, samples=6, threshold=0, bounces=2, preset='veryfast', crf=20),
-    'production': dict(scale=100, samples=24, threshold=.05, bounces=4, preset='slow', crf=16),
+    'production': dict(scale=100, samples=12, threshold=.05, bounces=4, preset='slow', crf=16),
     'cinematic': dict(scale=100, samples=256, threshold=.01, bounces=8, preset='slow', crf=13),
 }
 LOOKS = {   # sun height in degrees, strength and colour, sky strength, exposure, lit windows
